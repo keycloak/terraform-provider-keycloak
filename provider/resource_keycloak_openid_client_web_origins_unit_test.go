@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
@@ -33,7 +34,7 @@ func TestGetOpenidClientFromData_webOriginsAllowedWithJwtAuthorizationGrantOnly(
 		"oauth2_jwt_authorization_grant_idp":     "bank-jwt",
 	})
 
-	client, err := getOpenidClientFromData(data)
+	client, err := getOpenidClientFromData(context.Background(), keycloakClient, data)
 	if err != nil {
 		t.Fatalf("expected web_origins to be accepted with only the JWT authorization grant enabled, got: %v", err)
 	}
@@ -47,7 +48,7 @@ func TestGetOpenidClientFromData_webOriginsRejectedWithoutAnyBrowserFacingFlow(t
 
 	data := openidClientDataWithWebOrigins(t, map[string]interface{}{})
 
-	if _, err := getOpenidClientFromData(data); err == nil {
+	if _, err := getOpenidClientFromData(context.Background(), keycloakClient, data); err == nil {
 		t.Fatal("expected web_origins to be rejected when no flow that uses them is enabled")
 	}
 }
