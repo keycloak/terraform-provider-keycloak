@@ -34,6 +34,7 @@ func TestAccKeycloakUserOtpCredential_basic(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config: testKeycloakUserOtpCredential_basic(username, "JBSWY3DPEHPK3PXP", "my-label"),
@@ -63,27 +64,28 @@ func TestAccKeycloakUserOtpCredential_customParameters(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config: fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_user" "user" {
-	realm_id = data.keycloak_realm.realm.id
+	realm_id = keycloak_realm.realm.id
 	username = "%s"
 }
 
 resource "keycloak_user_otp_credential" "otp" {
-	realm_id  = data.keycloak_realm.realm.id
+	realm_id  = keycloak_realm.realm.id
 	user_id   = keycloak_user.user.id
 	secret    = "JBSWY3DPEHPK3PXP"
 	algorithm = "HmacSHA256"
 	digits    = 8
 	period    = 60
 }
-`, testAccRealm.Realm, username),
+`, username+"-realm", username),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckKeycloakUserHasOtpCredential("keycloak_user_otp_credential.otp"),
 					resource.TestCheckResourceAttr("keycloak_user_otp_credential.otp", "algorithm", "HmacSHA256"),
@@ -104,6 +106,7 @@ func TestAccKeycloakUserOtpCredential_removedOutOfBand(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config: testKeycloakUserOtpCredential_basic(username, "JBSWY3DPEHPK3PXP", ""),
@@ -170,6 +173,7 @@ func TestAccKeycloakUserOtpCredential_labelChangedOutOfBand(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config: testKeycloakUserOtpCredential_basic(username, "JBSWY3DPEHPK3PXP", "my-label"),
@@ -290,12 +294,12 @@ func testAccCheckKeycloakUserUntouched(resourceName string) resource.TestCheckFu
 
 func testKeycloakUserOtpCredential_basic(username, secret, label string) string {
 	return fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_user" "user" {
-	realm_id         = data.keycloak_realm.realm.id
+	realm_id         = keycloak_realm.realm.id
 	username         = "%s"
 	email            = "%s@example.com"
 	first_name       = "Test"
@@ -304,29 +308,29 @@ resource "keycloak_user" "user" {
 }
 
 resource "keycloak_user_otp_credential" "otp" {
-	realm_id   = data.keycloak_realm.realm.id
+	realm_id   = keycloak_realm.realm.id
 	user_id    = keycloak_user.user.id
 	secret     = "%s"
 	user_label = "%s"
 }
-	`, testAccRealm.Realm, username, username, secret, label)
+	`, username+"-realm", username, username, secret, label)
 }
 
 func testKeycloakUserOtpCredential_noCredential(username string) string {
 	return fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_user" "user" {
-	realm_id         = data.keycloak_realm.realm.id
+	realm_id         = keycloak_realm.realm.id
 	username         = "%s"
 	email            = "%s@example.com"
 	first_name       = "Test"
 	last_name        = "User"
 	required_actions = ["CONFIGURE_TOTP", "UPDATE_PASSWORD"]
 }
-	`, testAccRealm.Realm, username, username)
+	`, username+"-realm", username, username)
 }
 
 func TestAccKeycloakUserOtpCredential_invalidSecret(t *testing.T) {
@@ -337,6 +341,7 @@ func TestAccKeycloakUserOtpCredential_invalidSecret(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config:      testKeycloakUserOtpCredential_basic(username, "not base32!", ""),
@@ -387,22 +392,23 @@ func TestAccKeycloakUserOtpCredential_login(t *testing.T) {
 			resource.Test(t, resource.TestCase{
 				ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 				PreCheck:                 func() { testAccPreCheck(t) },
+				CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 				Steps: []resource.TestStep{
 					{
 						Config: fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_openid_client" "client" {
-	realm_id                     = data.keycloak_realm.realm.id
+	realm_id                     = keycloak_realm.realm.id
 	client_id                    = "%s"
 	access_type                  = "PUBLIC"
 	direct_access_grants_enabled = true
 }
 
 resource "keycloak_user" "user" {
-	realm_id = data.keycloak_realm.realm.id
+	realm_id = keycloak_realm.realm.id
 	username   = "%s"
 	email      = "%s@example.com"
 	first_name = "Test"
@@ -414,15 +420,15 @@ resource "keycloak_user" "user" {
 }
 
 resource "keycloak_user_otp_credential" "otp" {
-	realm_id  = data.keycloak_realm.realm.id
+	realm_id  = keycloak_realm.realm.id
 	user_id   = keycloak_user.user.id
 	secret    = "%s"
 	algorithm = "%s"
 	digits    = %d
 	period    = %d
 }
-`, testAccRealm.Realm, clientId+test.name, user, user, test.secret, test.algorithm, test.digits, test.period),
-						Check: testAccCheckKeycloakUserOtpLogin(user, "password", clientId+test.name, test.secret, test.algorithm, test.digits, test.period),
+`, user+"-realm", clientId+test.name, user, user, test.secret, test.algorithm, test.digits, test.period),
+						Check: testAccCheckKeycloakUserOtpLogin(user+"-realm", user, "password", clientId+test.name, test.secret, test.algorithm, test.digits, test.period),
 					},
 				},
 			})
@@ -430,10 +436,10 @@ resource "keycloak_user_otp_credential" "otp" {
 	}
 }
 
-func testAccCheckKeycloakUserOtpLogin(username, password, clientId, secret, algorithm string, digits, period int) resource.TestCheckFunc {
+func testAccCheckKeycloakUserOtpLogin(realm, username, password, clientId, secret, algorithm string, digits, period int) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		// without a one-time password the login must fail, otherwise this test proves nothing
-		if err := testAccKeycloakPasswordGrant(username, password, clientId, ""); err == nil {
+		if err := testAccKeycloakPasswordGrant(realm, username, password, clientId, ""); err == nil {
 			return fmt.Errorf("user %s could log in without a one-time password", username)
 		}
 
@@ -442,12 +448,12 @@ func testAccCheckKeycloakUserOtpLogin(username, password, clientId, secret, algo
 			return err
 		}
 
-		return testAccKeycloakPasswordGrant(username, password, clientId, code)
+		return testAccKeycloakPasswordGrant(realm, username, password, clientId, code)
 	}
 }
 
-func testAccKeycloakPasswordGrant(username, password, clientId, totp string) error {
-	resourceUrl := fmt.Sprintf("%s/realms/%s/protocol/openid-connect/token", os.Getenv("KEYCLOAK_URL"), testAccRealm.Realm)
+func testAccKeycloakPasswordGrant(realm, username, password, clientId, totp string) error {
+	resourceUrl := fmt.Sprintf("%s/realms/%s/protocol/openid-connect/token", os.Getenv("KEYCLOAK_URL"), realm)
 
 	form := url.Values{}
 	form.Add("username", username)
@@ -542,6 +548,7 @@ func TestAccKeycloakUserOtpCredential_writeOnly(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config: testKeycloakUserOtpCredential_writeOnly(username, clientId, secret, "v1"),
@@ -551,7 +558,7 @@ func TestAccKeycloakUserOtpCredential_writeOnly(t *testing.T) {
 					resource.TestCheckNoResourceAttr("keycloak_user_otp_credential.otp", "secret_wo"),
 					resource.TestCheckResourceAttr("keycloak_user_otp_credential.otp", "secret_wo_version", "v1"),
 					checkNoSecretInState,
-					testAccCheckKeycloakUserOtpLogin(username, "password", clientId, secret, "HmacSHA1", 6, 30),
+					testAccCheckKeycloakUserOtpLogin(username+"-realm", username, "password", clientId, secret, "HmacSHA1", 6, 30),
 					func(s *terraform.State) error {
 						credentialId = userOtpCredentialIdFromResourceId(s.RootModule().Resources["keycloak_user_otp_credential.otp"].Primary.ID)
 
@@ -570,7 +577,7 @@ func TestAccKeycloakUserOtpCredential_writeOnly(t *testing.T) {
 				Config: testKeycloakUserOtpCredential_writeOnly(username, clientId, newSecret, "v2"),
 				Check: resource.ComposeTestCheckFunc(
 					checkNoSecretInState,
-					testAccCheckKeycloakUserOtpLogin(username, "password", clientId, newSecret, "HmacSHA1", 6, 30),
+					testAccCheckKeycloakUserOtpLogin(username+"-realm", username, "password", clientId, newSecret, "HmacSHA1", 6, 30),
 					func(s *terraform.State) error {
 						if id := userOtpCredentialIdFromResourceId(s.RootModule().Resources["keycloak_user_otp_credential.otp"].Primary.ID); id == credentialId {
 							return fmt.Errorf("expected a new version to replace the OTP credential")
@@ -591,26 +598,27 @@ func TestAccKeycloakUserOtpCredential_secretArguments(t *testing.T) {
 
 	config := func(arguments string) string {
 		return fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_user" "user" {
-	realm_id = data.keycloak_realm.realm.id
+	realm_id = keycloak_realm.realm.id
 	username = "%s"
 }
 
 resource "keycloak_user_otp_credential" "otp" {
-	realm_id = data.keycloak_realm.realm.id
+	realm_id = keycloak_realm.realm.id
 	user_id  = keycloak_user.user.id
 	%s
 }
-`, testAccRealm.Realm, username, arguments)
+`, username+"-realm", username, arguments)
 	}
 
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
 		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
 				Config:      config(""),
@@ -634,19 +642,19 @@ resource "keycloak_user_otp_credential" "otp" {
 
 func testKeycloakUserOtpCredential_writeOnly(username, clientId, secret, version string) string {
 	return fmt.Sprintf(`
-data "keycloak_realm" "realm" {
+resource "keycloak_realm" "realm" {
 	realm = "%s"
 }
 
 resource "keycloak_openid_client" "client" {
-	realm_id                     = data.keycloak_realm.realm.id
+	realm_id                     = keycloak_realm.realm.id
 	client_id                    = "%s"
 	access_type                  = "PUBLIC"
 	direct_access_grants_enabled = true
 }
 
 resource "keycloak_user" "user" {
-	realm_id   = data.keycloak_realm.realm.id
+	realm_id   = keycloak_realm.realm.id
 	username   = "%s"
 	email      = "%s@example.com"
 	first_name = "Test"
@@ -658,12 +666,12 @@ resource "keycloak_user" "user" {
 }
 
 resource "keycloak_user_otp_credential" "otp" {
-	realm_id          = data.keycloak_realm.realm.id
+	realm_id          = keycloak_realm.realm.id
 	user_id           = keycloak_user.user.id
 	secret_wo         = "%s"
 	secret_wo_version = "%s"
 }
-`, testAccRealm.Realm, clientId, username, username, secret, version)
+`, username+"-realm", clientId, username, username, secret, version)
 }
 
 // Renaming the realm must not replace the credential: it is addressed through realm_internal_id, and the realm
