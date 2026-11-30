@@ -70,38 +70,12 @@ func (keycloakClient *KeycloakClient) CreateUserOtpCredential(ctx context.Contex
 		return err
 	}
 
-	credentialData, err := json.Marshal(otpCredentialData{
-		SubType:        "totp",
-		Digits:         credential.Digits,
-		Counter:        0,
-		Period:         credential.Period,
-		Algorithm:      credential.Algorithm,
-		SecretEncoding: "BASE32",
-	})
+	user, err := userOtpCredentialPayload(credential)
 	if err != nil {
 		return err
 	}
 
-	// Keycloak counts Base32 padding when it sizes the decoded key and pads it with zero bytes, which
-	// changes the key, so the padding must not be sent. The case is normalised the way the provider validated it.
-	secretData, err := json.Marshal(otpSecretData{Value: strings.ToUpper(strings.TrimRight(credential.Secret, "="))})
-	if err != nil {
-		return err
-	}
-
-	user := map[string]interface{}{
-		"credentials": []map[string]interface{}{
-			{
-				"type":           "otp",
-				"userLabel":      credential.UserLabel,
-				"credentialData": string(credentialData),
-				"secretData":     string(secretData),
-			},
-		},
-	}
-
-	// the request body contains the TOTP secret
-	if err := keycloakClient.put(withRedactedRequestBody(ctx), userPath, user); err != nil {
+	if err := keycloakClient.put(ctx, userPath, user); err != nil {
 		return err
 	}
 
@@ -132,6 +106,41 @@ func (keycloakClient *KeycloakClient) CreateUserOtpCredential(ctx context.Contex
 		// Another client added an OTP credential to the same user at the same time, so there is no telling which one is ours.
 		return fmt.Errorf("created an OTP credential for user %s, but %d new OTP credentials appeared and it is unclear which one belongs to this resource; remove the unwanted ones and apply again", credential.UserId, len(createdIds))
 	}
+}
+
+// userOtpCredentialPayload is the user update that adds the credential, with nothing else on it.
+func userOtpCredentialPayload(credential *UserOtpCredential) (map[string]interface{}, error) {
+	credentialData, err := json.Marshal(otpCredentialData{
+		SubType:        "totp",
+		Digits:         credential.Digits,
+		Counter:        0,
+		Period:         credential.Period,
+		Algorithm:      credential.Algorithm,
+		SecretEncoding: "BASE32",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Keycloak counts Base32 padding when it sizes the decoded key and pads it with zero bytes, which
+	// changes the key, so the padding must not be sent. The case is normalised the way the provider validated it.
+	secretData, err := json.Marshal(otpSecretData{Value: strings.ToUpper(strings.TrimRight(credential.Secret, "="))})
+	if err != nil {
+		return nil, err
+	}
+
+	user := map[string]interface{}{
+		"credentials": []map[string]interface{}{
+			{
+				"type":           "otp",
+				"userLabel":      credential.UserLabel,
+				"credentialData": string(credentialData),
+				"secretData":     string(secretData),
+			},
+		},
+	}
+
+	return user, nil
 }
 
 func (keycloakClient *KeycloakClient) GetUserOtpCredential(ctx context.Context, realmId, userId, id string) (*UserOtpCredential, error) {
