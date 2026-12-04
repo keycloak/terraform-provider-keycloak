@@ -764,6 +764,35 @@ func TestAccKeycloakOidcIdentityProvider_providerIdWithoutUrlsCreate(t *testing.
 	})
 }
 
+// provider_id is ForceNew, so an import that leaves it empty would replace the identity provider on the next apply.
+func TestAccKeycloakOidcIdentityProvider_importProviderId(t *testing.T) {
+	t.Parallel()
+
+	oidcName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakOidcIdentityProviderDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakOidcIdentityProvider_providerIdWithUrls(oidcName, "keycloak-oidc"),
+			},
+			{
+				ResourceName:  "keycloak_oidc_identity_provider.oidc",
+				ImportState:   true,
+				ImportStateId: testAccRealm.Realm + "/" + oidcName,
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if got := states[0].Attributes["provider_id"]; got != "keycloak-oidc" {
+						return fmt.Errorf("expected provider_id keycloak-oidc after import, got %q", got)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
 // The urls may only be known during apply, so they must not be reported as missing during plan (cf. #1604).
 func TestAccKeycloakOidcIdentityProvider_urlsFromComputedValue(t *testing.T) {
 	t.Parallel()
