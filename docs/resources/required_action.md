@@ -35,7 +35,7 @@ resource "keycloak_required_action" "required_action" {
 - `name` - (Optional) The name of the required action to use in the UI.
 - `enabled` - (Optional) When `false`, the required action is not enabled for new users. Defaults to `false`.
 - `default_action` - (Optional) When `true`, the required action is set as the default action for new users. Defaults to `false`.
-- `priority`- (Optional) An integer to specify the running order of required actions with lower numbers meaning higher precedence.
+- `priority`- (Optional) An integer to specify the running order of required actions with lower numbers meaning higher precedence. If not set, the required action keeps its current priority.
 - `config`- (Optional) The configuration. Keys are specific to each configurable required action and not checked when applying.
 
 ## Keycloak built-in required actions
