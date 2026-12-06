@@ -220,7 +220,10 @@ func getInitialPasswordFromData(data *schema.ResourceData) (*userInitialPassword
 
 func mapFromDataToUser(data *schema.ResourceData) *keycloak.User {
 	attributes := map[string][]string{}
-	var requiredActions []string
+	// Keep this a non-nil slice: a nil slice is sent as "requiredActions": null,
+	// which Keycloak ignores, so the last required action of a user could never
+	// be cleared and the plan kept showing the same removal.
+	requiredActions := []string{}
 
 	if v, ok := data.GetOk("required_actions"); ok {
 		for _, requiredAction := range v.(*schema.Set).List() {
