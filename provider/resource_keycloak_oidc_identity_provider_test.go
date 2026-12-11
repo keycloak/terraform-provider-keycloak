@@ -764,6 +764,45 @@ func TestAccKeycloakOidcIdentityProvider_providerIdWithoutUrlsCreate(t *testing.
 	})
 }
 
+// Keycloak reports the provider type of an existing identity provider, so an import must keep it.
+func TestAccKeycloakOidcIdentityProvider_importKeepsProviderId(t *testing.T) {
+	t.Parallel()
+
+	oidcName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_oidc_identity_provider.oidc"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakOidcIdentityProviderDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakOidcIdentityProvider_providerIdWithoutUrls(oidcName, "github"),
+			},
+			{
+				ResourceName: resourceName,
+				ImportState:  true,
+				ImportStateCheck: func(states []*terraform.InstanceState) error {
+					if len(states) != 1 {
+						return fmt.Errorf("expected 1 imported state, got %d", len(states))
+					}
+					if got := states[0].Attributes["provider_id"]; got != "github" {
+						return fmt.Errorf("expected imported provider_id %q, got %q", "github", got)
+					}
+					return nil
+				},
+				ImportStateIdFunc: func(s *terraform.State) (string, error) {
+					rs, ok := s.RootModule().Resources[resourceName]
+					if !ok {
+						return "", fmt.Errorf("resource not found: %s", resourceName)
+					}
+					return rs.Primary.Attributes["realm"] + "/" + rs.Primary.Attributes["alias"], nil
+				},
+			},
+		},
+	})
+}
+
 // The urls may only be known during apply, so they must not be reported as missing during plan (cf. #1604).
 func TestAccKeycloakOidcIdentityProvider_urlsFromComputedValue(t *testing.T) {
 	t.Parallel()

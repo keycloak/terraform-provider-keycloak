@@ -109,6 +109,16 @@ func resourceKeycloakRequiredActionsCreate(ctx context.Context, data *schema.Res
 		}
 	}
 
+	// priority is optional, so data.Get returns 0 when it is not set. Keep the
+	// action's current priority then, rather than moving it to the front.
+	if data.GetRawConfig().GetAttr("priority").IsNull() {
+		existing, err := keycloakClient.GetRequiredAction(ctx, action.RealmId, action.Alias)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		action.Priority = existing.Priority
+	}
+
 	err = keycloakClient.CreateRequiredAction(ctx, action)
 	if err != nil {
 		return diag.FromErr(err)
