@@ -219,7 +219,7 @@ func dataSourceKeycloakSamlClientRead(ctx context.Context, data *schema.Resource
 		return handleNotFoundError(ctx, err, data)
 	}
 
-	err = mapToDataFromSamlClient(ctx, data, client)
+	err = mapToDataFromSamlClient(ctx, keycloakClient, data, client)
 	if err != nil {
 		return diag.FromErr(err)
 	}

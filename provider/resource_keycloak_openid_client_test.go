@@ -882,11 +882,11 @@ func TestAccKeycloakOpenidClient_authenticationFlowBindingOverridesConflict(t *t
 		Steps: []resource.TestStep{
 			{
 				Config:      testKeycloakOpenidClient_authenticationFlowBindingOverridesConflict(clientId, flowAlias),
-				ExpectError: regexp.MustCompile("browser_id and browser_alias are mutually exclusive"),
+				ExpectError: regexp.MustCompile(`conflicts with`),
 			},
 			{
 				Config:      testKeycloakOpenidClient_authenticationFlowBindingOverridesDirectGrantConflict(clientId, flowAlias),
-				ExpectError: regexp.MustCompile("direct_grant_id and direct_grant_alias are mutually exclusive"),
+				ExpectError: regexp.MustCompile(`conflicts with`),
 			},
 		},
 	})

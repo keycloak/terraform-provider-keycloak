@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 
@@ -295,22 +296,22 @@ func resourceKeycloakSamlClient() *schema.Resource {
 						"browser_id": {
 							Type:        schema.TypeString,
 							Optional:    true,
-							Description: "Browser flow ID to use for this client. Conflicts with browser_alias.",
+							Description: "Browser flow ID to use for this client.",
 						},
 						"browser_alias": {
 							Type:        schema.TypeString,
 							Optional:    true,
-							Description: "Browser flow alias to use for this client. The provider will look up the flow ID. Conflicts with browser_id.",
+							Description: "Browser flow alias to use for this client. The provider will look up the flow ID.",
 						},
 						"direct_grant_id": {
 							Type:        schema.TypeString,
 							Optional:    true,
-							Description: "Direct grant flow ID to use for this client. Conflicts with direct_grant_alias.",
+							Description: "Direct grant flow ID to use for this client.",
 						},
 						"direct_grant_alias": {
 							Type:        schema.TypeString,
 							Optional:    true,
-							Description: "Direct grant flow alias to use for this client. The provider will look up the flow ID. Conflicts with direct_grant_id.",
+							Description: "Direct grant flow alias to use for this client. The provider will look up the flow ID.",
 						},
 					},
 				},
@@ -326,7 +327,10 @@ func resourceKeycloakSamlClient() *schema.Resource {
 				Default:  false,
 			},
 		},
-		CustomizeDiff: validateKeycloakSamlClientEncryptionSettings(),
+		CustomizeDiff: customdiff.All(
+			validateKeycloakSamlClientEncryptionSettings(),
+			validateAuthenticationFlowBindingOverridesDiff,
+		),
 	}
 }
 
@@ -679,13 +683,6 @@ func mapToSamlClientFromData(ctx context.Context, keycloakClient *keycloak.Keycl
 		directGrantId := authenticationFlowBindingOverrides["direct_grant_id"].(string)
 		directGrantAlias := authenticationFlowBindingOverrides["direct_grant_alias"].(string)
 
-		if browserId != "" && browserAlias != "" {
-			return nil, errors.New("authentication_flow_binding_overrides: browser_id and browser_alias are mutually exclusive, please use only one")
-		}
-		if directGrantId != "" && directGrantAlias != "" {
-			return nil, errors.New("authentication_flow_binding_overrides: direct_grant_id and direct_grant_alias are mutually exclusive, please use only one")
-		}
-
 		realmId := data.Get("realm_id").(string)
 
 		if browserAlias != "" {
@@ -713,7 +710,7 @@ func mapToSamlClientFromData(ctx context.Context, keycloakClient *keycloak.Keycl
 	return samlClient, nil
 }
 
-func mapToDataFromSamlClient(ctx context.Context, data *schema.ResourceData, client *keycloak.SamlClient) error {
+func mapToDataFromSamlClient(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData, client *keycloak.SamlClient) error {
 	data.SetId(client.Id)
 
 	data.Set("include_authn_statement", client.Attributes.IncludeAuthnStatement)
@@ -728,38 +725,11 @@ func mapToDataFromSamlClient(ctx context.Context, data *schema.ResourceData, cli
 	data.Set("client_signature_required", client.Attributes.ClientSignatureRequired)
 	data.Set("force_post_binding", client.Attributes.ForcePostBinding)
 
-	if (keycloak.SamlAuthenticationFlowBindingOverrides{}) == client.AuthenticationFlowBindingOverrides {
-		data.Set("authentication_flow_binding_overrides", nil)
-	} else {
-		authenticationFlowBindingOverridesSettings := make(map[string]interface{})
-
-		var existingBrowserAlias, existingDirectGrantAlias string
-		if v, ok := data.GetOk("authentication_flow_binding_overrides"); ok {
-			existingOverrides := v.(*schema.Set).List()
-			if len(existingOverrides) > 0 {
-				existing := existingOverrides[0].(map[string]interface{})
-				existingBrowserAlias = existing["browser_alias"].(string)
-				existingDirectGrantAlias = existing["direct_grant_alias"].(string)
-			}
-		}
-
-		if existingBrowserAlias != "" {
-			authenticationFlowBindingOverridesSettings["browser_alias"] = existingBrowserAlias
-			authenticationFlowBindingOverridesSettings["browser_id"] = ""
-		} else {
-			authenticationFlowBindingOverridesSettings["browser_id"] = client.AuthenticationFlowBindingOverrides.BrowserId
-			authenticationFlowBindingOverridesSettings["browser_alias"] = ""
-		}
-
-		if existingDirectGrantAlias != "" {
-			authenticationFlowBindingOverridesSettings["direct_grant_alias"] = existingDirectGrantAlias
-			authenticationFlowBindingOverridesSettings["direct_grant_id"] = ""
-		} else {
-			authenticationFlowBindingOverridesSettings["direct_grant_id"] = client.AuthenticationFlowBindingOverrides.DirectGrantId
-			authenticationFlowBindingOverridesSettings["direct_grant_alias"] = ""
-		}
-
-		data.Set("authentication_flow_binding_overrides", []interface{}{authenticationFlowBindingOverridesSettings})
+	if err := setAuthenticationFlowBindingOverridesState(ctx, keycloakClient, client.RealmId, data, authenticationFlowBindingOverridesFromAPI{
+		BrowserId:     client.AuthenticationFlowBindingOverrides.BrowserId,
+		DirectGrantId: client.AuthenticationFlowBindingOverrides.DirectGrantId,
+	}); err != nil {
+		return err
 	}
 
 	data.Set("client_id", client.ClientId)
@@ -853,7 +823,7 @@ func resourceKeycloakSamlClientRead(ctx context.Context, data *schema.ResourceDa
 		return handleNotFoundError(ctx, err, data)
 	}
 
-	err = mapToDataFromSamlClient(ctx, data, client)
+	err = mapToDataFromSamlClient(ctx, keycloakClient, data, client)
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -874,7 +844,7 @@ func resourceKeycloakSamlClientUpdate(ctx context.Context, data *schema.Resource
 		return diag.FromErr(err)
 	}
 
-	err = mapToDataFromSamlClient(ctx, data, client)
+	err = mapToDataFromSamlClient(ctx, keycloakClient, data, client)
 	if err != nil {
 		return diag.FromErr(err)
 	}
