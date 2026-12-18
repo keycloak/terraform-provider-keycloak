@@ -519,9 +519,9 @@ func getOpenidClientFromData(data *schema.ResourceData) (*keycloak.OpenidClient,
 		}
 	}
 
-	if !openidClient.ImplicitFlowEnabled && !openidClient.StandardFlowEnabled && !openidClient.DirectAccessGrantsEnabled {
+	if !openidClient.ImplicitFlowEnabled && !openidClient.StandardFlowEnabled && !openidClient.DirectAccessGrantsEnabled && !bool(openidClient.Attributes.Oauth2JwtAuthorizationGrantEnabled) {
 		if _, ok := data.GetOk("web_origins"); ok {
-			return nil, errors.New("web_origins cannot be set when standard or implicit flow is not enabled")
+			return nil, errors.New("web_origins cannot be set when standard flow, implicit flow, direct access grants or the JWT authorization grant is not enabled")
 		}
 	}
 
