@@ -22,7 +22,7 @@ terraform {
   required_providers {
     keycloak = {
       source = "keycloak/keycloak"
-      version = ">= 5.9.0"
+      version = ">= 5.11.0"
     }
   }
 }
@@ -48,7 +48,8 @@ This provider will officially support the latest three minor versions of Keycloa
 
 The following versions are used when running acceptance tests in CI:
 
-- 26.7.0 (latest)
+- 26.8.2 (latest)
+- 26.7.5
 - 26.6.4
 - 26.5.7
 - 26.4.7
@@ -74,7 +75,7 @@ build you can use the `linux_amd64` build as long as `libc6-compat` is installed
 
 ## Development
 
-This project requires Go 1.25 and Terraform 1.15.0.
+This project requires Go 1.26 and Terraform 1.15.0.
 This project uses [Go Modules](https://github.com/golang/go/wiki/Modules) for dependency management, which allows this project to exist outside an existing GOPATH.
 
 After cloning the repository, you can build the project by running `make build`.
@@ -179,6 +180,29 @@ KEYCLOAK_REALM=master \
 KEYCLOAK_URL="http://localhost:8080" \
 make testauth
 ```
+
+### Resources that live in a realm
+
+A realm can be renamed (see [Renaming a realm](docs/resources/realm.md#renaming-a-realm)), and its internal id stays the same.
+Every resource and data source with a required `realm_id` (or `realm`) argument automatically gets a `realm_internal_id` argument
+as well. `provider/realm_reference.go` adds it to the whole provider, so a new resource needs no code for it. The provider
+resolves `realm_internal_id` to the current realm name before it calls your create, read, update or delete function. To keep
+renames working in a new resource:
+
+- Use `data.Get("realm_id")` (or `realm`) to get the realm in create, read, update and delete. It always holds the current
+  realm name. Do not take the realm from `data.Id()`, and do not split it out of a composite id: such an id keeps the name the
+  realm had when the resource was created. Parsing the id in an import function is fine.
+- If the id of the resource is the realm name (as for `keycloak_realm_events`), register the resource in
+  `resourceRealmIDFormats` in `provider/realm_reference.go` with `realmNameID`, so that its id follows a rename.
+- If the id contains the realm name as its first part (`<realm>/<something>`), register the resource in
+  `resourceRealmIDFormats` with `realmPrefixedID`, take the realm from `realm_id` and only the other parts from the id.
+  The id is then updated after a rename.
+- A resource that is not registered there is treated as `opaqueID`: its id is never rewritten, so a realm name in it
+  would keep the old name after a rename.
+- Add the resource to `TestAccKeycloakRealm_renameWithMixedChildren` in
+  `provider/resource_keycloak_realm_rename_test.go`, using `realm_internal_id`, and check that it is not replaced by a rename.
+- `TestRealmInternalIdIsOnEveryRealmScopedResource` fails for a resource without a realm argument. If the resource is not
+  scoped to a realm, add it to that test's exceptions.
 
 ### Run examples
 

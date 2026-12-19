@@ -34,6 +34,7 @@ type KeycloakClient struct {
 	authUrl             string
 	realm               string
 	clientCredentials   *ClientCredentials
+	tokenMu             sync.RWMutex // guards the tokens in clientCredentials
 	httpClient          *http.Client
 	initialLogin        bool
 	userAgent           string
@@ -49,6 +50,9 @@ type KeycloakClient struct {
 	// server-level setting that does not change during a Terraform run.
 	fgapv2Mu     sync.Mutex
 	fgapv2Cached *bool
+
+	// realmCache remembers realm ids and names for a short while, see GetRealmNameByInternalId.
+	realmCache realmCache
 
 	serverInfo     *ServerInfo
 	serverInfoErr  error
@@ -181,7 +185,7 @@ func (keycloakClient *KeycloakClient) login(ctx context.Context) error {
 		}
 
 		tflog.Debug(ctx, "Login request", map[string]interface{}{
-			"request": accessTokenData.Encode(),
+			"request": redactFormData(accessTokenData),
 		})
 
 		accessTokenRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, accessTokenUrl, strings.NewReader(accessTokenData.Encode()))
@@ -201,31 +205,27 @@ func (keycloakClient *KeycloakClient) login(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		defer accessTokenResponse.Body.Close()
 		if accessTokenResponse.StatusCode != http.StatusOK {
 			return fmt.Errorf("error sending POST request to %s: %s", accessTokenUrl, accessTokenResponse.Status)
 		}
 
-		defer accessTokenResponse.Body.Close()
-
-		body, _ := io.ReadAll(accessTokenResponse.Body)
+		body, err := io.ReadAll(accessTokenResponse.Body)
+		if err != nil {
+			return fmt.Errorf("cannot read token endpoint response: %w", err)
+		}
 
 		tflog.Debug(ctx, "Login response", map[string]interface{}{
-			"response": string(body),
+			"response": redactedLogBody(body, false),
 		})
 
-		var clientCredentials ClientCredentials
-		err = json.Unmarshal(body, &clientCredentials)
+		credentials, err := decodeTokenResponse(body)
 		if err != nil {
 			return err
 		}
-
-		keycloakClient.clientCredentials.AccessToken = clientCredentials.AccessToken
-		keycloakClient.clientCredentials.RefreshToken = clientCredentials.RefreshToken
-		keycloakClient.clientCredentials.TokenType = clientCredentials.TokenType
+		keycloakClient.setTokens(credentials)
 	} else {
-		tflog.Debug(ctx, "Using provided access_token", map[string]interface{}{
-			"access_token": keycloakClient.clientCredentials.AccessToken,
-		})
+		tflog.Debug(ctx, "Using provided access_token")
 	}
 
 	info, err := keycloakClient.GetServerInfo(ctx)
@@ -326,7 +326,7 @@ func (keycloakClient *KeycloakClient) Refresh(ctx context.Context) error {
 	}
 
 	tflog.Debug(ctx, "Refresh request", map[string]interface{}{
-		"request": refreshTokenData.Encode(),
+		"request": redactFormData(refreshTokenData),
 	})
 
 	refreshTokenRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, refreshTokenUrl, strings.NewReader(refreshTokenData.Encode()))
@@ -349,10 +349,13 @@ func (keycloakClient *KeycloakClient) Refresh(ctx context.Context) error {
 
 	defer refreshTokenResponse.Body.Close()
 
-	body, _ := io.ReadAll(refreshTokenResponse.Body)
+	body, err := io.ReadAll(refreshTokenResponse.Body)
+	if err != nil {
+		return fmt.Errorf("error refreshing credentials: cannot read the response of the token endpoint: %w", err)
+	}
 
 	tflog.Debug(ctx, "Refresh response", map[string]interface{}{
-		"response": string(body),
+		"response": redactedLogBody(body, false),
 	})
 
 	// Handle 401 "User or client no longer has role permissions for client key" until I better understand why that happens in the first place
@@ -362,17 +365,28 @@ func (keycloakClient *KeycloakClient) Refresh(ctx context.Context) error {
 		return keycloakClient.login(ctx)
 	}
 
-	var clientCredentials ClientCredentials
-	err = json.Unmarshal(body, &clientCredentials)
-	if err != nil {
-		return err
+	// an error answer can be valid JSON as well, and must not replace a working token
+	if refreshTokenResponse.StatusCode != http.StatusOK {
+		return fmt.Errorf("error refreshing credentials: the token endpoint answered %s", refreshTokenResponse.Status)
 	}
 
-	keycloakClient.clientCredentials.AccessToken = clientCredentials.AccessToken
-	keycloakClient.clientCredentials.RefreshToken = clientCredentials.RefreshToken
-	keycloakClient.clientCredentials.TokenType = clientCredentials.TokenType
-
+	credentials, err := decodeTokenResponse(body)
+	if err != nil {
+		return fmt.Errorf("error refreshing credentials: %w", err)
+	}
+	keycloakClient.setTokens(credentials)
 	return nil
+}
+
+func decodeTokenResponse(body []byte) (*ClientCredentials, error) {
+	var credentials ClientCredentials
+	if err := json.Unmarshal(body, &credentials); err != nil {
+		return nil, fmt.Errorf("cannot decode token endpoint response: %w", err)
+	}
+	if strings.TrimSpace(credentials.AccessToken) == "" || strings.TrimSpace(credentials.TokenType) == "" {
+		return nil, fmt.Errorf("token endpoint response is missing access_token or token_type")
+	}
+	return &credentials, nil
 }
 
 func (keycloakClient *KeycloakClient) getAuthenticationFormData(ctx context.Context, kc_url string) (url.Values, error) {
@@ -437,9 +451,31 @@ func (keycloakClient *KeycloakClient) applyAdditionalHeaders(request *http.Reque
 	}
 }
 
+// setTokens stores a new set of tokens. Requests are built on other goroutines while a token is refreshed.
+func (keycloakClient *KeycloakClient) setTokens(tokens *ClientCredentials) {
+	keycloakClient.tokenMu.Lock()
+	defer keycloakClient.tokenMu.Unlock()
+
+	keycloakClient.clientCredentials.AccessToken = tokens.AccessToken
+	keycloakClient.clientCredentials.RefreshToken = tokens.RefreshToken
+	keycloakClient.clientCredentials.TokenType = tokens.TokenType
+}
+
+// AccessTokenProvided reports whether the provider was given an access token instead of credentials. Such a token
+// cannot be refreshed.
+func (keycloakClient *KeycloakClient) AccessTokenProvided() bool {
+	return keycloakClient.accessTokenProvided
+}
+
+func (keycloakClient *KeycloakClient) tokenTypeAndAccessToken() (string, string) {
+	keycloakClient.tokenMu.RLock()
+	defer keycloakClient.tokenMu.RUnlock()
+
+	return keycloakClient.clientCredentials.TokenType, keycloakClient.clientCredentials.AccessToken
+}
+
 func (keycloakClient *KeycloakClient) addRequestHeaders(request *http.Request) {
-	tokenType := keycloakClient.clientCredentials.TokenType
-	accessToken := keycloakClient.clientCredentials.AccessToken
+	tokenType, accessToken := keycloakClient.tokenTypeAndAccessToken()
 
 	keycloakClient.applyAdditionalHeaders(request)
 
@@ -478,7 +514,7 @@ func (keycloakClient *KeycloakClient) sendRequest(ctx context.Context, request *
 
 	if body != nil {
 		request.Body = io.NopCloser(bytes.NewReader(body))
-		requestLogArgs["body"] = string(body)
+		requestLogArgs["body"] = redactedLogBody(body, keycloakClient.debug)
 	}
 
 	tflog.Debug(ctx, "Sending request", requestLogArgs)
@@ -525,7 +561,7 @@ func (keycloakClient *KeycloakClient) sendRequest(ctx context.Context, request *
 	}
 
 	if len(responseBody) != 0 && request.URL.Path != "/auth/admin/serverinfo" {
-		responseLogArgs["body"] = string(responseBody)
+		responseLogArgs["body"] = redactedLogBody(responseBody, false)
 	}
 
 	tflog.Debug(ctx, "Received response", responseLogArgs)
@@ -551,7 +587,13 @@ func (keycloakClient *KeycloakClient) get(ctx context.Context, path string, reso
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(body, resource)
+
+	if err := json.Unmarshal(body, resource); err != nil {
+		// the response is left out: it can hold a secret, for example when a client secret is read
+		return fmt.Errorf("error reading the response of GET %s: %w", path, err)
+	}
+
+	return nil
 }
 
 func (keycloakClient *KeycloakClient) getRaw(ctx context.Context, path string, params map[string]string) ([]byte, error) {
@@ -696,7 +738,9 @@ func newHttpClient(tlsInsecureSkipVerify bool, clientTimeout int, caCert string,
 
 	if caCert != "" {
 		caCertPool := x509.NewCertPool()
-		caCertPool.AppendCertsFromPEM([]byte(caCert))
+		if !caCertPool.AppendCertsFromPEM([]byte(caCert)) {
+			return nil, fmt.Errorf("root_ca_certificate does not contain a valid PEM certificate; it must be the PEM content of the CA certificate, not a file path")
+		}
 		transport.TLSClientConfig.RootCAs = caCertPool
 	}
 

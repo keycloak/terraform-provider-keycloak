@@ -135,6 +135,12 @@ func resourceKeycloakIdentityProvider() *schema.Resource {
 				Type:     schema.TypeString,
 				Optional: true,
 			},
+			"allow_admin_role_mapping": {
+				Type:        schema.TypeBool,
+				Optional:    true,
+				Default:     false,
+				Description: "Allow identity provider mappers to grant administrative roles, either directly or through group membership. Requires Keycloak 26.8 or later, and the manage-realm permission to enable.",
+			},
 		},
 	}
 }
@@ -145,6 +151,7 @@ func getIdentityProviderFromData(data *schema.ResourceData, keycloakVersion *ver
 		GuiOrder:                    data.Get("gui_order").(string),
 		SyncMode:                    data.Get("sync_mode").(string),
 		OrgDomain:                   data.Get("org_domain").(string),
+		AllowAdminRoleMapping:       types.KeycloakBoolQuoted(data.Get("allow_admin_role_mapping").(bool)),
 		OrgRedirectModeEmailMatches: types.KeycloakBoolQuoted(data.Get("org_redirect_mode_email_matches").(bool)),
 		ExtraConfig:                 getExtraConfigFromData(data),
 	}
@@ -191,6 +198,7 @@ func setIdentityProviderData(data *schema.ResourceData, identityProvider *keyclo
 	data.Set("gui_order", identityProvider.Config.GuiOrder)
 	data.Set("sync_mode", identityProvider.Config.SyncMode)
 	data.Set("org_domain", identityProvider.Config.OrgDomain)
+	data.Set("allow_admin_role_mapping", identityProvider.Config.AllowAdminRoleMapping)
 	data.Set("org_redirect_mode_email_matches", identityProvider.Config.OrgRedirectModeEmailMatches)
 	setExtraConfigData(data, identityProvider.Config.ExtraConfig)
 }
@@ -207,7 +215,7 @@ func resourceKeycloakIdentityProviderDelete(ctx context.Context, data *schema.Re
 func resourceKeycloakIdentityProviderImport(_ context.Context, d *schema.ResourceData, _ interface{}) ([]*schema.ResourceData, error) {
 	parts := strings.Split(d.Id(), "/")
 
-	if len(parts) != 2 {
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return nil, fmt.Errorf("Invalid import. Supported import formats: {{realm}}/{{identityProviderAlias}}")
 	}
 
@@ -229,6 +237,27 @@ func resourceKeycloakIdentityProviderCreate(getIdentityProviderFromData identity
 		identityProvider, err := getIdentityProviderFromData(data, keycloakVersion)
 		if err != nil {
 			return diag.FromErr(err)
+		}
+
+		if keycloakVersion.GreaterThanOrEqual(keycloak.Version_26_8.AsVersion()) {
+			if err := keycloakClient.ValidateLegacyIdentityProviderOrganization(ctx, identityProvider); err != nil {
+				return diag.FromErr(err)
+			}
+			if err := keycloakClient.NewIdentityProvider(ctx, identityProvider); err != nil {
+				return diag.FromErr(err)
+			}
+			// Record the IdP immediately so Terraform can recover or destroy it if
+			// one of the subsequent association/routing requests fails.
+			data.SetId(identityProvider.Alias)
+			// Persist provider-specific defaults (such as Facebook's alias) before
+			// Read or cleanup uses the resource attributes to address the IdP.
+			if err := setDataFromIdentityProvider(data, identityProvider, keycloakVersion); err != nil {
+				return diag.FromErr(err)
+			}
+			if err := keycloakClient.ReconcileLegacyIdentityProviderOrganization(ctx, identityProvider, ""); err != nil {
+				return diag.FromErr(err)
+			}
+			return resourceKeycloakIdentityProviderRead(setDataFromIdentityProvider)(ctx, data, meta)
 		}
 
 		organization_id := identityProvider.OrganizationId
@@ -270,7 +299,8 @@ func resourceKeycloakIdentityProviderRead(setDataFromIdentityProvider identityPr
 		}
 		realm := data.Get("realm").(string)
 		alias := data.Get("alias").(string)
-		identityProvider, err := keycloakClient.GetIdentityProvider(ctx, realm, alias)
+		identityProvider, err := keycloakClient.GetIdentityProviderForOrganization(ctx, realm, alias,
+			data.Get("organization_id").(string), data.Get("org_domain").(string))
 		if err != nil {
 			return handleNotFoundError(ctx, err, data)
 		}
@@ -289,6 +319,31 @@ func resourceKeycloakIdentityProviderUpdate(getIdentityProviderFromData identity
 		identityProvider, err := getIdentityProviderFromData(data, keycloakVersion)
 		if err != nil {
 			return diag.FromErr(err)
+		}
+
+		if keycloakVersion.GreaterThanOrEqual(keycloak.Version_26_8.AsVersion()) {
+			oldOrganization, _ := data.GetChange("organization_id")
+			oldDomain, _ := data.GetChange("org_domain")
+			current, err := keycloakClient.GetIdentityProviderForOrganization(ctx, identityProvider.Realm, identityProvider.Alias,
+				oldOrganization.(string), oldDomain.(string))
+			if err != nil {
+				return diag.FromErr(err)
+			}
+			if err := keycloakClient.ValidateLegacyIdentityProviderOrganization(ctx, identityProvider); err != nil {
+				return diag.FromErr(err)
+			}
+			// Preserve the existing secret when a write-only secret is unchanged.
+			if identityProvider.Config != nil && current.Config != nil &&
+				identityProvider.Config.ClientSecret == "" && current.Config.ClientSecret != "" {
+				identityProvider.Config.ClientSecret = current.Config.ClientSecret
+			}
+			if err := keycloakClient.UpdateIdentityProvider(ctx, identityProvider); err != nil {
+				return diag.FromErr(err)
+			}
+			if err := keycloakClient.ReconcileLegacyIdentityProviderOrganization(ctx, identityProvider, oldOrganization.(string)); err != nil {
+				return diag.FromErr(err)
+			}
+			return resourceKeycloakIdentityProviderRead(setDataFromIdentityProvider)(ctx, data, meta)
 		}
 
 		currentIdentityProvider, err := keycloakClient.GetIdentityProvider(ctx, identityProvider.Realm, identityProvider.Alias)

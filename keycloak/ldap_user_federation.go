@@ -8,9 +8,10 @@ import (
 )
 
 type LdapUserFederation struct {
-	Id      string
-	Name    string
-	RealmId string
+	Id       string
+	Name     string
+	RealmId  string
+	ParentId string
 
 	Enabled  bool
 	Priority int
@@ -33,6 +34,7 @@ type LdapUserFederation struct {
 	KrbPrincipalAttribute  string
 	Debug                  string
 	SearchScope            string // api expects "1" or "2", but that means "One Level" or "Subtree"
+	Referral               string // component config expects follow or ignore
 
 	StartTls                    bool
 	UsePasswordModifyExtendedOp bool
@@ -171,6 +173,8 @@ func convertFromLdapUserFederationToComponent(ldap *LdapUserFederation) (*compon
 		componentConfig["searchScope"] = []string{"2"}
 	}
 
+	componentConfig["referral"] = []string{ldap.Referral}
+
 	if ldap.CustomUserSearchFilter != "" {
 		componentConfig["customUserSearchFilter"] = []string{ldap.CustomUserSearchFilter}
 	}
@@ -232,17 +236,17 @@ func convertFromLdapUserFederationToComponent(ldap *LdapUserFederation) (*compon
 		}
 	}
 
+	// ParentId is deliberately not set, Keycloak defaults to the realm's internal id
 	return &component{
 		Id:           ldap.Id,
 		Name:         ldap.Name,
 		ProviderId:   "ldap",
 		ProviderType: userStorageProviderType,
-		ParentId:     ldap.RealmId,
 		Config:       componentConfig,
 	}, nil
 }
 
-func convertFromComponentToLdapUserFederation(component *component) (*LdapUserFederation, error) {
+func convertFromComponentToLdapUserFederation(component *component, realmId string) (*LdapUserFederation, error) {
 	enabled, err := parseBoolAndTreatEmptyStringAsFalse(component.getConfig("enabled"))
 	if err != nil {
 		return nil, err
@@ -321,9 +325,10 @@ func convertFromComponentToLdapUserFederation(component *component) (*LdapUserFe
 	}
 
 	ldap := &LdapUserFederation{
-		Id:      component.Id,
-		Name:    component.Name,
-		RealmId: component.ParentId,
+		Id:       component.Id,
+		Name:     component.Name,
+		RealmId:  realmId,
+		ParentId: component.ParentId,
 
 		Enabled:  enabled,
 		Priority: priority,
@@ -385,6 +390,8 @@ func convertFromComponentToLdapUserFederation(component *component) (*LdapUserFe
 	} else {
 		ldap.SearchScope = "SUBTREE"
 	}
+
+	ldap.Referral = component.getConfig("referral")
 
 	if useTruststoreSpi := component.getConfig("useTruststoreSpi"); useTruststoreSpi == "ldapsOnly" {
 		ldap.UseTruststoreSpi = "ONLY_FOR_LDAPS"
@@ -488,7 +495,7 @@ func (keycloakClient *KeycloakClient) GetLdapUserFederation(ctx context.Context,
 		return nil, err
 	}
 
-	return convertFromComponentToLdapUserFederation(component)
+	return convertFromComponentToLdapUserFederation(component, realmId)
 }
 
 func (keycloakClient *KeycloakClient) GetLdapUserFederationMappers(ctx context.Context, realmId, id string) (*[]interface{}, error) {
