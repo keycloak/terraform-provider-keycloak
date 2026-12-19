@@ -238,7 +238,7 @@ func dataSourceKeycloakRealm() *schema.Resource {
 						},
 						"allow_utf8": {
 							Type:     schema.TypeBool,
-							Optional: true,
+							Computed: true,
 						},
 						"auth": {
 							Type:     schema.TypeList,
