@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -622,6 +623,81 @@ func TestAccKeycloakOpenidClient_secretWriteOnlyComputedSecretNoDrift(t *testing
 				Config:             testKeycloakOpenidClient_secretWriteOnlyWithExtraConfig(clientId, clientSecretWO, "version1", map[string]string{"key1": "value1"}),
 				PlanOnly:           true,
 				ExpectNonEmptyPlan: false,
+			},
+		},
+	})
+}
+
+func TestAccKeycloakOpenidClient_computedSecretNotRevertedByUnrelatedUpdate(t *testing.T) {
+	t.Parallel()
+	clientId := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_openid_client.client"
+	originalSecret := ""
+	rotatedSecret := ""
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakOpenidClientDestroy(),
+		// Planning without refresh keeps the pre-rotation secret in state, exactly
+		// like applying a plan that was saved before the secret was rotated.
+		AdditionalCLIOptions: &resource.AdditionalCLIOptions{
+			Plan: resource.PlanOptions{NoRefresh: true},
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakOpenidClient_computedSecretWithDescription(clientId, "before rotation"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakOpenidClientHasNonEmptyClientSecret(resourceName),
+					func(s *terraform.State) error {
+						originalSecret = s.RootModule().Resources[resourceName].Primary.Attributes["client_secret"]
+						return nil
+					},
+				),
+			},
+			{
+				PreConfig: func() {
+					client, err := keycloakClient.GetOpenidClientByClientId(testCtx, testAccRealm.Realm, clientId)
+					if err != nil {
+						t.Fatal(err)
+					}
+					secret, err := keycloakClient.RegenerateOpenIdClientSecret(testCtx, client)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rotatedSecret = secret.Value
+				},
+				Config: testKeycloakOpenidClient_computedSecretWithDescription(clientId, "after rotation"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "description", "after rotation"),
+					func(s *terraform.State) error {
+						client, err := getOpenidClientFromState(s, resourceName)
+						if err != nil {
+							return err
+						}
+						if client.ClientSecret != rotatedSecret {
+							return errors.New("the client secret rotated outside Terraform was overwritten by an unrelated update")
+						}
+						return nil
+					},
+					// Dependents were planned with the pre-rotation value, so the update must
+					// keep it in state until the next refresh.
+					func(s *terraform.State) error {
+						if s.RootModule().Resources[resourceName].Primary.Attributes["client_secret"] != originalSecret {
+							return errors.New("client_secret in state does not match the planned value after the update")
+						}
+						return nil
+					},
+				),
+			},
+			{
+				RefreshState: true,
+				Check: func(s *terraform.State) error {
+					if s.RootModule().Resources[resourceName].Primary.Attributes["client_secret"] != rotatedSecret {
+						return errors.New("client_secret in state does not match the client's current secret after refresh")
+					}
+					return nil
+				},
 			},
 		},
 	})
@@ -1888,6 +1964,21 @@ resource "keycloak_openid_client" "client" {
 	access_type = "CONFIDENTIAL"
 }
 	`, testAccRealm.Realm, clientId)
+}
+
+func testKeycloakOpenidClient_computedSecretWithDescription(clientId, description string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_openid_client" "client" {
+	client_id   = "%s"
+	realm_id    = data.keycloak_realm.realm.id
+	access_type = "CONFIDENTIAL"
+	description = "%s"
+}
+	`, testAccRealm.Realm, clientId, description)
 }
 
 func testKeycloakOpenidClient_withAuthorization(clientId string) string {
