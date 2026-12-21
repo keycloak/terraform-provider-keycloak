@@ -133,6 +133,61 @@ func TestAccKeycloakRequiredAction_computedPriority(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakRequiredAction_unsetPriority(t *testing.T) {
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	requiredActionAlias := "VERIFY_EMAIL"
+	var defaultPriority int
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRequiredAction_realmOnly(realmName),
+				Check: func(s *terraform.State) error {
+					action, err := keycloakClient.GetRequiredAction(testCtx, realmName, requiredActionAlias)
+					if err != nil {
+						return err
+					}
+					defaultPriority = action.Priority
+					if defaultPriority == 0 {
+						return fmt.Errorf("expected %s to have a non-zero default priority", requiredActionAlias)
+					}
+					return nil
+				},
+			},
+			{
+				Config: testKeycloakRequiredAction_unsetPriority(realmName, requiredActionAlias),
+				Check: func(s *terraform.State) error {
+					return testAccCheckKeycloakRequiresActionExistsWithCorrectPriority(realmName, requiredActionAlias, defaultPriority)(s)
+				},
+			},
+		},
+	})
+}
+
+func testKeycloakRequiredAction_realmOnly(realm string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm = "%s"
+}
+	`, realm)
+}
+
+func testKeycloakRequiredAction_unsetPriority(realm, requiredActionAlias string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_required_action" "required_action" {
+	realm_id = keycloak_realm.realm.realm
+	alias    = "%s"
+	enabled  = true
+}
+	`, realm, requiredActionAlias)
+}
+
 func testKeycloakRequiredAction_basic(realm, requiredActionAlias string, priority int) string {
 	return fmt.Sprintf(`
 resource "keycloak_realm" "realm" {
