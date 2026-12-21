@@ -22,7 +22,7 @@ terraform {
   required_providers {
     keycloak = {
       source = "keycloak/keycloak"
-      version = ">= 5.10.0"
+      version = ">= 5.11.0"
     }
   }
 }
@@ -48,7 +48,7 @@ This provider will officially support the latest three minor versions of Keycloa
 
 The following versions are used when running acceptance tests in CI:
 
-- 26.8.2 (latest)
+- 26.8.4 (latest)
 - 26.7.5
 - 26.6.4
 - 26.5.7

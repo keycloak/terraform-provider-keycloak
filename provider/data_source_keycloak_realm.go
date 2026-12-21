@@ -236,6 +236,10 @@ func dataSourceKeycloakRealm() *schema.Resource {
 							Type:     schema.TypeBool,
 							Computed: true,
 						},
+						"allow_utf8": {
+							Type:     schema.TypeBool,
+							Computed: true,
+						},
 						"auth": {
 							Type:     schema.TypeList,
 							Computed: true,
@@ -556,19 +560,21 @@ func dataSourceKeycloakRealm() *schema.Resource {
 			},
 			// default default client scopes
 			"default_default_client_scopes": {
-				Type:     schema.TypeSet,
-				Elem:     &schema.Schema{Type: schema.TypeString},
-				Computed: true,
-				Optional: true,
-				ForceNew: false,
+				Type:       schema.TypeSet,
+				Elem:       &schema.Schema{Type: schema.TypeString},
+				Computed:   true,
+				Optional:   true,
+				ForceNew:   false,
+				Deprecated: "Use the data source `keycloak_client_scope_assignments` instead.",
 			},
 			// default optional client scopes
 			"default_optional_client_scopes": {
-				Type:     schema.TypeSet,
-				Elem:     &schema.Schema{Type: schema.TypeString},
-				Computed: true,
-				Optional: true,
-				ForceNew: false,
+				Type:       schema.TypeSet,
+				Elem:       &schema.Schema{Type: schema.TypeString},
+				Computed:   true,
+				Optional:   true,
+				ForceNew:   false,
+				Deprecated: "Use the data source `keycloak_client_scope_assignments` instead.",
 			},
 			// OTPPolicy
 			"otp_policy": {
