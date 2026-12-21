@@ -511,6 +511,12 @@ func getOpenidClientFromData(data *schema.ResourceData) (*keycloak.OpenidClient,
 		// write-only mode, version unchanged: discard any stale client_secret from state
 		// so it is not sent to Keycloak and does not overwrite the existing secret
 		openidClient.ClientSecret = ""
+	} else if !isOpenidClientSecretConfigured(data) {
+		// client_secret is Optional+Computed. When it is not configured, the value in
+		// state is only the secret last read from Keycloak, which is stale once the
+		// secret is rotated outside Terraform (Admin API, secret-rotation client
+		// policy). Omit it so that unrelated updates cannot revert the rotation.
+		openidClient.ClientSecret = ""
 	}
 
 	if !openidClient.ImplicitFlowEnabled && !openidClient.StandardFlowEnabled {
@@ -561,6 +567,18 @@ func getOpenidClientFromData(data *schema.ResourceData) (*keycloak.OpenidClient,
 	}
 
 	return openidClient, nil
+}
+
+// isOpenidClientSecretConfigured reports whether client_secret is set in the
+// configuration. Without access to the raw configuration it returns true, which
+// keeps the previous behaviour of sending the value from state.
+func isOpenidClientSecretConfigured(data *schema.ResourceData) bool {
+	rawConfig := data.GetRawConfig()
+	if rawConfig.IsNull() || !rawConfig.IsKnown() || !rawConfig.Type().IsObjectType() || !rawConfig.Type().HasAttribute("client_secret") {
+		return true
+	}
+
+	return !rawConfig.GetAttr("client_secret").IsNull()
 }
 
 func setOpenidClientData(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData, client *keycloak.OpenidClient) error {
@@ -761,6 +779,13 @@ func resourceKeycloakOpenidClientUpdate(ctx context.Context, data *schema.Resour
 	err = keycloakClient.UpdateOpenidClient(ctx, client)
 	if err != nil {
 		return diag.FromErr(err)
+	}
+
+	if client.ClientSecret == "" && data.Get("client_secret_wo_version").(string) == "" {
+		// The secret was not sent, so Keycloak kept its current one. Keep the planned
+		// value: replacing it here would break dependents planned with it, and the
+		// next refresh reads the current secret.
+		client.ClientSecret = data.Get("client_secret").(string)
 	}
 
 	err = setOpenidClientData(ctx, keycloakClient, data, client)
