@@ -374,6 +374,75 @@ resource "keycloak_authentication_execution_requirement" "requirement" {
 	})
 }
 
+// Keycloak itself accepts these requirements, so the provider must refuse them: in the plan if the realm exists, otherwise in the apply.
+func TestAccKeycloakAuthenticationExecutionRequirement_unsupported(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	valid := testKeycloakAuthenticationExecutionRequirement(realmName, "browser", "authenticator", "auth-cookie", "REQUIRED")
+	unsupported := testKeycloakAuthenticationExecutionRequirement(realmName, "browser", "authenticator", "auth-cookie", "CONDITIONAL")
+	expectedError := regexp.MustCompile(`does\s+not\s+support\s+the\s+requirement\s+CONDITIONAL.\s+Supported:\s+REQUIRED,\s+ALTERNATIVE,\s+DISABLED`)
+
+	checkCookie := func(requirement string) error {
+		execution, err := keycloakClient.GetAuthenticationExecutionInfoFromAuthenticator(testCtx, realmName, "browser", "auth-cookie")
+		if err != nil {
+			return err
+		}
+		if execution.Requirement != requirement {
+			return fmt.Errorf("expected requirement %s, got %s", requirement, execution.Requirement)
+		}
+		return nil
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				// the realm doesn't exist yet, so only the apply can find out
+				Config:      unsupported,
+				ExpectError: expectedError,
+			},
+			{
+				PreConfig: func() {
+					// fails if the first step didn't get as far as creating the realm
+					if err := checkCookie("ALTERNATIVE"); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config:      unsupported,
+				PlanOnly:    true,
+				ExpectError: expectedError,
+			},
+			{
+				Config:      strings.Replace(unsupported, "realm_id          = keycloak_realm.realm.id", "realm_internal_id = keycloak_realm.realm.internal_id", 1),
+				PlanOnly:    true,
+				ExpectError: expectedError,
+			},
+			{
+				// a form supports fewer requirements than other subflows
+				Config:      testKeycloakAuthenticationExecutionRequirement(realmName, "registration", "subflow_alias", "registration form", "ALTERNATIVE"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`does\s+not\s+support\s+the\s+requirement\s+ALTERNATIVE.\s+Supported:\s+REQUIRED,\s+DISABLED`),
+			},
+			{
+				Config: valid,
+				Check:  func(*terraform.State) error { return checkCookie("REQUIRED") },
+			},
+			{
+				Config:      unsupported,
+				PlanOnly:    true,
+				ExpectError: expectedError,
+			},
+			{
+				Config: valid,
+				Check:  func(*terraform.State) error { return checkCookie("REQUIRED") },
+			},
+		},
+	})
+}
+
 // the 2FA subflow of the built-in browser flow, which Keycloak 26.3 renamed for new realms
 func testAccBrowser2FASubFlowAlias(t *testing.T) string {
 	testAccPreCheck(t)
@@ -417,7 +486,7 @@ func testAccCheckBuiltInFlowOnlyChangedRequirement(realmName, flowAlias string, 
 		if testAccIsExecutionNamed(&expected, nameAttribute, name) {
 			expected.Requirement = requirement
 		}
-		if *execution != expected {
+		if !reflect.DeepEqual(*execution, expected) {
 			return fmt.Errorf("execution %d of flow %s: expected %+v, got %+v", i, flowAlias, expected, *execution)
 		}
 

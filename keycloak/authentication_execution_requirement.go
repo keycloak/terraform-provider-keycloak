@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -68,10 +69,7 @@ func (keycloakClient *KeycloakClient) getAuthenticationExecutionInfoFromName(ctx
 	var matches AuthenticationExecutionList
 	var names []string
 	for _, execution := range executions {
-		executionName := authenticationExecutionName(execution.AuthenticationFlow, execution.ProviderId)
-		if execution.AuthenticationFlow {
-			executionName = authenticationExecutionName(true, execution.DisplayName)
-		}
+		executionName := execution.name()
 		if executionName == name {
 			matches = append(matches, execution)
 		}
@@ -85,11 +83,28 @@ func (keycloakClient *KeycloakClient) getAuthenticationExecutionInfoFromName(ctx
 	return matches[0], nil
 }
 
+func (execution *AuthenticationExecutionInfo) name() string {
+	if execution.AuthenticationFlow {
+		return authenticationExecutionName(true, execution.DisplayName)
+	}
+	return authenticationExecutionName(false, execution.ProviderId)
+}
+
 func authenticationExecutionName(isSubFlow bool, name string) string {
 	if isSubFlow {
 		return fmt.Sprintf("subflow %q", name)
 	}
 	return fmt.Sprintf("authenticator %q", name)
+}
+
+// ValidateRequirement checks that the execution or subflow supports the requirement. Keycloak reports which ones it supports, but stores
+// any other requirement as well.
+func (execution *AuthenticationExecutionInfo) ValidateRequirement(requirement string) error {
+	if len(execution.RequirementChoices) == 0 || slices.Contains(execution.RequirementChoices, requirement) {
+		return nil
+	}
+
+	return fmt.Errorf("%s in authentication flow %q of realm %s does not support the requirement %s. Supported: %s", execution.name(), execution.ParentFlowAlias, execution.RealmId, requirement, strings.Join(execution.RequirementChoices, ", "))
 }
 
 // UpdateAuthenticationExecutionInfoRequirement changes the requirement of an existing execution or subflow and nothing else.

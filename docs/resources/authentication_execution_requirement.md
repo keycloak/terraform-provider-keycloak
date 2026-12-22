@@ -53,8 +53,11 @@ subflow, this is the alias of that subflow and not of the top-level flow.
 - `subflow_alias` - (Optional) The alias of the subflow to manage. Exactly one of `subflow_alias` and `authenticator` must be set.
 - `authenticator` - (Optional) The authenticator of the execution to manage, for example `auth-otp-form`. It must occur only once directly
 in the parent flow.
-- `requirement` - (Required) The requirement setting, which can be one of `REQUIRED`, `ALTERNATIVE`, `CONDITIONAL`, or `DISABLED`. Keycloak
-does not check whether the execution supports it.
+- `requirement` - (Required) The requirement setting, which can be one of `REQUIRED`, `ALTERNATIVE`, `CONDITIONAL`, or `DISABLED`. Not every
+execution or subflow supports all of them. For example, `auth-otp-form` does not support `CONDITIONAL`.
+
+An unsupported requirement already fails the plan, or the apply if the execution or subflow cannot be looked up before that, for example
+because the same apply creates the realm.
 
 If the parent flow does not contain the execution or subflow, creating the resource fails.
 

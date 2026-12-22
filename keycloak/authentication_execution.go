@@ -54,6 +54,8 @@ type AuthenticationExecutionInfo struct {
 	ProviderId           string `json:"providerId"`
 	Requirement          string `json:"requirement"`
 	Priority             int    `json:"priority"`
+
+	RequirementChoices []string `json:"requirementChoices"` // the requirements this execution or subflow supports
 }
 
 type AuthenticationExecutionList []*AuthenticationExecutionInfo

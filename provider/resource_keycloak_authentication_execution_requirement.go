@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
@@ -21,6 +22,7 @@ func resourceKeycloakAuthenticationExecutionRequirement() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceKeycloakAuthenticationExecutionRequirementImport,
 		},
+		CustomizeDiff: customizeDiffAuthenticationExecutionRequirement,
 		Schema: map[string]*schema.Schema{
 			"realm_id": {
 				Type:     schema.TypeString,
@@ -61,15 +63,57 @@ func resourceKeycloakAuthenticationExecutionRequirement() *schema.Resource {
 	}
 }
 
-func getAuthenticationExecutionInfoFromData(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData) (*keycloak.AuthenticationExecutionInfo, error) {
-	realmId := data.Get("realm_id").(string)
-	parentFlowAlias := data.Get("parent_flow_alias").(string)
-
-	if subFlowAlias, ok := data.GetOk("subflow_alias"); ok {
-		return keycloakClient.GetAuthenticationExecutionInfoFromSubFlowAlias(ctx, realmId, parentFlowAlias, subFlowAlias.(string))
+// Fails the plan if the execution or subflow doesn't support the requirement. The realm, the flow or the execution may not exist yet, so a
+// failed lookup is ignored. Create and update check it again.
+func customizeDiffAuthenticationExecutionRequirement(ctx context.Context, diff *schema.ResourceDiff, meta interface{}) error {
+	keycloakClient, ok := meta.(*keycloak.KeycloakClient)
+	if !ok || keycloakClient == nil || (diff.Id() != "" && !diff.HasChange("requirement")) {
+		return nil
+	}
+	for _, attribute := range []string{"parent_flow_alias", "subflow_alias", "authenticator", "requirement"} {
+		if !diff.NewValueKnown(attribute) {
+			return nil
+		}
 	}
 
-	return keycloakClient.GetAuthenticationExecutionInfoFromAuthenticator(ctx, realmId, parentFlowAlias, data.Get("authenticator").(string))
+	realmId := diff.Get("realm_id").(string)
+	if realmInternalId := diff.Get("realm_internal_id").(string); realmId == "" && realmInternalId != "" {
+		var err error
+		realmId, err = keycloakClient.GetRealmNameByInternalId(ctx, realmInternalId, "")
+		if err != nil {
+			return skipAuthenticationExecutionRequirementCheck(ctx, err)
+		}
+	}
+	if realmId == "" {
+		return nil
+	}
+
+	execution, err := getAuthenticationExecutionInfo(ctx, keycloakClient, realmId, diff.Get("parent_flow_alias").(string), diff.Get("subflow_alias").(string), diff.Get("authenticator").(string))
+	if err != nil {
+		return skipAuthenticationExecutionRequirementCheck(ctx, err)
+	}
+
+	return execution.ValidateRequirement(diff.Get("requirement").(string))
+}
+
+func skipAuthenticationExecutionRequirementCheck(ctx context.Context, err error) error {
+	tflog.Debug(ctx, "Not checking at plan time whether the requirement is supported", map[string]interface{}{
+		"error": err.Error(),
+	})
+
+	return nil
+}
+
+func getAuthenticationExecutionInfoFromData(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData) (*keycloak.AuthenticationExecutionInfo, error) {
+	return getAuthenticationExecutionInfo(ctx, keycloakClient, data.Get("realm_id").(string), data.Get("parent_flow_alias").(string), data.Get("subflow_alias").(string), data.Get("authenticator").(string))
+}
+
+func getAuthenticationExecutionInfo(ctx context.Context, keycloakClient *keycloak.KeycloakClient, realmId, parentFlowAlias, subFlowAlias, authenticator string) (*keycloak.AuthenticationExecutionInfo, error) {
+	if subFlowAlias != "" {
+		return keycloakClient.GetAuthenticationExecutionInfoFromSubFlowAlias(ctx, realmId, parentFlowAlias, subFlowAlias)
+	}
+
+	return keycloakClient.GetAuthenticationExecutionInfoFromAuthenticator(ctx, realmId, parentFlowAlias, authenticator)
 }
 
 func mapFromAuthenticationExecutionInfoToRequirementData(data *schema.ResourceData, execution *keycloak.AuthenticationExecutionInfo) {
@@ -92,7 +136,12 @@ func resourceKeycloakAuthenticationExecutionRequirementCreate(ctx context.Contex
 		return diag.FromErr(err)
 	}
 
-	err = keycloakClient.UpdateAuthenticationExecutionInfoRequirement(ctx, execution, data.Get("requirement").(string))
+	requirement := data.Get("requirement").(string)
+	if err := execution.ValidateRequirement(requirement); err != nil {
+		return diag.FromErr(err)
+	}
+
+	err = keycloakClient.UpdateAuthenticationExecutionInfoRequirement(ctx, execution, requirement)
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -124,7 +173,12 @@ func resourceKeycloakAuthenticationExecutionRequirementUpdate(ctx context.Contex
 		return diag.FromErr(err)
 	}
 
-	err = keycloakClient.UpdateAuthenticationExecutionInfoRequirement(ctx, execution, data.Get("requirement").(string))
+	requirement := data.Get("requirement").(string)
+	if err := execution.ValidateRequirement(requirement); err != nil {
+		return diag.FromErr(err)
+	}
+
+	err = keycloakClient.UpdateAuthenticationExecutionInfoRequirement(ctx, execution, requirement)
 	if err != nil {
 		return diag.FromErr(err)
 	}
