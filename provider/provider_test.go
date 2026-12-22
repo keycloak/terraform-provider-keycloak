@@ -137,8 +137,9 @@ func createRealmWithId(testCtx context.Context, name, id string) *keycloak.Realm
 }
 
 // Parallel FGAP v1 tests can race when Keycloak lazily creates the shared
-// realm-management resource server. Toggle user permissions before the tests
-// start to keep the resource server but restore the default permission state.
+// realm-management resource server and its token-exchange scope. Toggling
+// permissions on the built-in account client creates both and removes the
+// client-specific permissions before the tests start.
 func initializeFGAPv1(ctx context.Context, realm string) {
 	info, err := keycloakClient.GetServerInfo(ctx)
 	if err != nil {
@@ -148,11 +149,15 @@ func initializeFGAPv1(ctx context.Context, realm string) {
 		if feature.Name != "ADMIN_FINE_GRAINED_AUTHZ" || !feature.Enabled {
 			continue
 		}
-		if err := keycloakClient.EnableUsersPermissions(ctx, realm); err != nil {
+		client, err := keycloakClient.GetOpenidClientByClientIdSkipSecret(ctx, realm, "account")
+		if err != nil {
+			log.Fatalf("Unable to find the account client in realm %s: %s", realm, err)
+		}
+		if err := keycloakClient.EnableOpenidClientPermissions(ctx, realm, client.Id); err != nil {
 			log.Fatalf("Unable to initialize FGAP v1 in realm %s: %s", realm, err)
 		}
-		if err := keycloakClient.DisableUsersPermissions(ctx, realm); err != nil {
-			log.Fatalf("Unable to reset user permissions in realm %s: %s", realm, err)
+		if err := keycloakClient.DisableOpenidClientPermissions(ctx, realm, client.Id); err != nil {
+			log.Fatalf("Unable to reset account client permissions in realm %s: %s", realm, err)
 		}
 		return
 	}
