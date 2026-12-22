@@ -116,8 +116,13 @@ func (keycloakClient *KeycloakClient) GetAuthenticationFlowFromAlias(ctx context
 }
 
 func (keycloakClient *KeycloakClient) UpdateAuthenticationFlow(ctx context.Context, authenticationFlow *AuthenticationFlow) error {
+	// An imported built-in flow must keep its builtIn value: Keycloak 26 stores whatever it is sent, and 27 rejects a changed value with a 400
+	existingFlow, err := keycloakClient.GetAuthenticationFlow(ctx, authenticationFlow.RealmId, authenticationFlow.Id)
+	if err != nil {
+		return err
+	}
 	authenticationFlow.TopLevel = true
-	authenticationFlow.BuiltIn = false
+	authenticationFlow.BuiltIn = existingFlow.BuiltIn
 
 	return keycloakClient.put(ctx, fmt.Sprintf("/realms/%s/authentication/flows/%s", authenticationFlow.RealmId, authenticationFlow.Id), authenticationFlow)
 }
