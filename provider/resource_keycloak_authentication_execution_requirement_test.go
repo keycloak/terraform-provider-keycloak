@@ -2,8 +2,14 @@ package provider
 
 import (
 	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -106,6 +112,53 @@ func testAccKeycloakAuthenticationExecutionRequirementBuiltIn(t *testing.T, topL
 			{
 				Config: testKeycloakAuthenticationExecutionRequirement_realm(realmName),
 				Check:  checkFlow(&originalRequirement),
+			},
+		},
+	})
+}
+
+// The example of the documentation: a user without OTP can log in, must set up OTP while it is enforced, and can log in again afterwards.
+func TestAccKeycloakAuthenticationExecutionRequirement_enforceOtp(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	browser2FASubFlowAlias := testAccBrowser2FASubFlowAlias(t)
+
+	loggedIn := regexp.MustCompile(`^https://example\.com/callback\?.*code=`)
+	mustSetUpOtp := regexp.MustCompile(`/login-actions/required-action\?.*execution=CONFIGURE_TOTP`)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakAuthenticationExecutionRequirement_login(realmName),
+				Check:  testAccCheckBrowserLoginRedirectsTo(realmName, loggedIn),
+			},
+			{
+				Config: testKeycloakAuthenticationExecutionRequirement_login(realmName) + fmt.Sprintf(`
+resource "keycloak_authentication_execution_requirement" "otp_form" {
+	realm_id          = keycloak_realm.realm.id
+	parent_flow_alias = "%[1]s"
+	authenticator     = "auth-otp-form"
+	requirement       = "REQUIRED"
+}
+
+resource "keycloak_authentication_execution_requirement" "browser_2fa" {
+	realm_id          = keycloak_realm.realm.id
+	parent_flow_alias = "forms"
+	subflow_alias     = "%[1]s"
+	requirement       = "REQUIRED"
+
+	depends_on = [keycloak_authentication_execution_requirement.otp_form]
+}
+`, browser2FASubFlowAlias),
+				Check: testAccCheckBrowserLoginRedirectsTo(realmName, mustSetUpOtp),
+			},
+			{
+				Config: testKeycloakAuthenticationExecutionRequirement_login(realmName),
+				Check:  testAccCheckBrowserLoginRedirectsTo(realmName, loggedIn),
 			},
 		},
 	})
@@ -380,6 +433,87 @@ func testAccCheckBuiltInFlowOnlyChangedRequirement(realmName, flowAlias string, 
 	}
 
 	return nil
+}
+
+// logs in through the browser flow with username and password, and checks where Keycloak sends the browser next
+func testAccCheckBrowserLoginRedirectsTo(realmName string, expectedLocation *regexp.Regexp) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		// a copy with the same TLS settings, but without the cookies and redirects of the shared client
+		httpClient := *keycloakClient.GetHttpClient()
+		httpClient.Jar = nil
+		httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+		loginPage, err := httpClient.Get(fmt.Sprintf("%s/realms/%s/protocol/openid-connect/auth?%s", os.Getenv("KEYCLOAK_URL"), realmName, url.Values{
+			"client_id":     {"login"},
+			"redirect_uri":  {"https://example.com/callback"},
+			"response_type": {"code"},
+			"scope":         {"openid"},
+		}.Encode()))
+		if err != nil {
+			return err
+		}
+		defer loginPage.Body.Close()
+
+		body, err := io.ReadAll(loginPage.Body)
+		if err != nil {
+			return err
+		}
+		formAction := regexp.MustCompile(`action="([^"]+)"`).FindSubmatch(body)
+		if formAction == nil {
+			return fmt.Errorf("no login form found, got status %s", loginPage.Status)
+		}
+
+		form := url.Values{"username": {"user"}, "password": {"password"}}
+		request, err := http.NewRequest(http.MethodPost, html.UnescapeString(string(formAction[1])), strings.NewReader(form.Encode()))
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for _, cookie := range loginPage.Cookies() {
+			request.AddCookie(cookie)
+		}
+
+		response, err := httpClient.Do(request)
+		if err != nil {
+			return err
+		}
+		defer response.Body.Close()
+
+		if location := response.Header.Get("Location"); !expectedLocation.MatchString(location) {
+			return fmt.Errorf("expected the login to redirect to %s, got status %s and location %q", expectedLocation, response.Status, location)
+		}
+
+		return nil
+	}
+}
+
+func testKeycloakAuthenticationExecutionRequirement_login(realmName string) string {
+	return testKeycloakAuthenticationExecutionRequirement_realm(realmName) + `
+resource "keycloak_openid_client" "login" {
+	realm_id              = keycloak_realm.realm.id
+	client_id             = "login"
+	access_type           = "PUBLIC"
+	standard_flow_enabled = true
+	valid_redirect_uris   = ["https://example.com/callback"]
+
+	# deleting the user and the client of a session at the same time can end in a database deadlock
+	depends_on = [keycloak_user.user]
+}
+
+resource "keycloak_user" "user" {
+	realm_id       = keycloak_realm.realm.id
+	username       = "user"
+	email          = "user@example.com"
+	email_verified = true
+	first_name     = "First"
+	last_name      = "Last"
+
+	initial_password {
+		value     = "password"
+		temporary = false
+	}
+}
+`
 }
 
 func testKeycloakAuthenticationExecutionRequirement_realm(realmName string) string {
