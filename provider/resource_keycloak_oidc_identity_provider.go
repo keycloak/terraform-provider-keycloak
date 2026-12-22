@@ -246,6 +246,7 @@ func getOidcIdentityProviderFromData(data *schema.ResourceData, keycloakVersion 
 
 func setOidcIdentityProviderData(data *schema.ResourceData, identityProvider *keycloak.IdentityProvider, keycloakVersion *version.Version) error {
 	setIdentityProviderData(data, identityProvider, keycloakVersion)
+	data.Set("provider_id", identityProvider.ProviderId)
 	data.Set("backchannel_supported", identityProvider.Config.BackchannelSupported)
 	data.Set("jwks_url", identityProvider.Config.JwksUrl)
 	data.Set("logout_url", identityProvider.Config.LogoutUrl)
