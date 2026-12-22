@@ -150,6 +150,58 @@ func TestAccKeycloakAuthenticationFlow_copyFromClientFlow(t *testing.T) {
 	})
 }
 
+// Updating an imported built-in flow or subflow must not turn it into a custom one, see
+// https://github.com/keycloak/terraform-provider-keycloak/issues/1082
+func TestAccKeycloakAuthenticationFlow_updateKeepsBuiltIn(t *testing.T) {
+	t.Parallel()
+	realmName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm = "%s"
+}
+`, realmName),
+				Check: func(s *terraform.State) error {
+					flow, err := keycloakClient.GetAuthenticationFlowFromAlias(testCtx, realmName, "browser")
+					if err != nil {
+						return err
+					}
+					flow.Description = "updated"
+					if err := keycloakClient.UpdateAuthenticationFlow(testCtx, flow); err != nil {
+						return err
+					}
+
+					subFlow, err := keycloakClient.GetAuthenticationSubFlowFromAlias(testCtx, realmName, "browser", "forms")
+					if err != nil {
+						return err
+					}
+					subFlow.Description = "updated"
+					if err := keycloakClient.UpdateAuthenticationSubFlow(testCtx, subFlow); err != nil {
+						return err
+					}
+
+					for _, id := range []string{flow.Id, subFlow.Id} {
+						updated, err := keycloakClient.GetAuthenticationFlow(testCtx, realmName, id)
+						if err != nil {
+							return err
+						}
+						if updated.Description != "updated" || !updated.BuiltIn {
+							return fmt.Errorf("expected flow %s to be updated and built-in, got %+v", updated.Alias, updated)
+						}
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
 func testAccCheckKeycloakAuthenticationFlowIsNotBuiltIn(resourceName string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		authenticationFlow, err := getAuthenticationFlowFromState(s, resourceName)
