@@ -47,6 +47,7 @@ type AuthenticationExecutionInfo struct {
 	AuthenticationConfig string `json:"authenticationConfig"`
 	AuthenticationFlow   bool   `json:"authenticationFlow"`
 	Configurable         bool   `json:"configurable"`
+	DisplayName          string `json:"displayName"` // the alias of the flow if this execution is a subflow
 	FlowId               string `json:"flowId"`
 	Index                int    `json:"index"`
 	Level                int    `json:"level"`
