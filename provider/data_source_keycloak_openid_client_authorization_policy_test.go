@@ -25,7 +25,7 @@ func TestAccKeycloakDataSourceOpenidClientAuthorizationPolicy_basic(t *testing.T
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestMatchResourceAttr(dataSourceName, "resource_server_id", regexp.MustCompile("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-4[a-fA-F0-9]{3}-[8|9|aA|bB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$")),
 					resource.TestCheckResourceAttr(dataSourceName, "realm_id", testAccRealm.Realm),
-					resource.TestCheckResourceAttr(dataSourceName, "name", "default"),
+					resource.TestCheckResourceAttr(dataSourceName, "name", "Default Permission"),
 					resource.TestCheckResourceAttr(dataSourceName, "decision_strategy", "UNANIMOUS"),
 					resource.TestCheckResourceAttr(dataSourceName, "logic", "POSITIVE"),
 					resource.TestCheckResourceAttr(dataSourceName, "type", "resource"),
@@ -61,7 +61,7 @@ resource "keycloak_openid_client" "test" {
 data "keycloak_openid_client_authorization_policy" "test" {
 	resource_server_id = keycloak_openid_client.test.resource_server_id
 	realm_id           = data.keycloak_realm.realm.id
-	name               = "default"
+	name               = "Default Permission"
 
 	depends_on = [
 		keycloak_openid_client.test,

@@ -19,9 +19,10 @@ var (
 	jwtUrl        = "http://localhost:8080/auth"
 )
 
-func TestAccKeycloakProvider_signedJWT_provided(t *testing.T) {
-	t.Parallel()
+// The tests in this file are not parallel: the credentials are set for the whole process, and other tests start
+// providers that read them.
 
+func TestAccKeycloakProvider_signedJWT_provided(t *testing.T) {
 	jwtToken, err := keycloak.NewSignedJWT(
 		t.Context(),
 		fmt.Sprintf("%s/realms/%s", jwtUrl, jwtRealm),
@@ -33,13 +34,8 @@ func TestAccKeycloakProvider_signedJWT_provided(t *testing.T) {
 		t.Fatal("err should be nil")
 	}
 
-	os.Setenv("KEYCLOAK_CLIENT_ID", jwtClientId)
-	os.Setenv("KEYCLOAK_JWT_TOKEN", jwtToken)
-
-	defer func() {
-		os.Setenv("KEYCLOAK_CLIENT_ID", "terraform")
-		os.Unsetenv("KEYCLOAK_JWT_TOKEN")
-	}()
+	t.Setenv("KEYCLOAK_CLIENT_ID", jwtClientId)
+	t.Setenv("KEYCLOAK_JWT_TOKEN", jwtToken)
 
 	clientId := acctest.RandomWithPrefix("tf-acc")
 	resource.Test(t, resource.TestCase{
@@ -54,16 +50,10 @@ func TestAccKeycloakProvider_signedJWT_provided(t *testing.T) {
 }
 
 func TestAccKeycloakProvider_signedJWT(t *testing.T) {
-	t.Parallel()
 	testAccProvider = KeycloakProvider(keycloakClient)
 
-	os.Setenv("KEYCLOAK_CLIENT_ID", "terraform-jwt")
-	os.Setenv("KEYCLOAK_JWT_SIGNING_KEY", jwtSigningKey)
-
-	defer func() {
-		os.Setenv("KEYCLOAK_CLIENT_ID", "terraform")
-		os.Unsetenv("KEYCLOAK_JWT_SIGNING_KEY")
-	}()
+	t.Setenv("KEYCLOAK_CLIENT_ID", "terraform-jwt")
+	t.Setenv("KEYCLOAK_JWT_SIGNING_KEY", jwtSigningKey)
 
 	clientId := acctest.RandomWithPrefix("tf-acc")
 	resource.Test(t, resource.TestCase{
@@ -78,8 +68,6 @@ func TestAccKeycloakProvider_signedJWT(t *testing.T) {
 }
 
 func TestAccKeycloakProvider_signedJWT_file_provided(t *testing.T) {
-	t.Parallel()
-
 	jwtToken, err := keycloak.NewSignedJWT(
 		t.Context(),
 		fmt.Sprintf("%s/realms/%s", jwtUrl, jwtRealm),
@@ -97,13 +85,8 @@ func TestAccKeycloakProvider_signedJWT_file_provided(t *testing.T) {
 	if err != nil {
 		t.Fatal("err should be nil")
 	}
-	os.Setenv("KEYCLOAK_CLIENT_ID", jwtClientId)
-	os.Setenv("KEYCLOAK_JWT_TOKEN_FILE", jwtFile)
-
-	defer func() {
-		os.Setenv("KEYCLOAK_CLIENT_ID", "terraform")
-		os.Unsetenv("KEYCLOAK_JWT_TOKEN_FILE")
-	}()
+	t.Setenv("KEYCLOAK_CLIENT_ID", jwtClientId)
+	t.Setenv("KEYCLOAK_JWT_TOKEN_FILE", jwtFile)
 
 	clientId := acctest.RandomWithPrefix("tf-acc")
 	resource.Test(t, resource.TestCase{

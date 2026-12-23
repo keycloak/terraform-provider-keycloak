@@ -634,6 +634,21 @@ func TestAccKeycloakRealm_securityDefensesBruteForceDetection(t *testing.T) {
 				),
 			},
 			{
+				// somebody switches brute force detection off outside Terraform
+				PreConfig: func() {
+					realm, err := keycloakClient.GetRealm(testCtx, realmName)
+					if err != nil {
+						t.Fatal(err)
+					}
+					realm.BruteForceProtected = false
+					if err := keycloakClient.UpdateRealm(testCtx, realm); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config: testKeycloakRealm_securityDefensesBruteForceDetection(realmName, realmDisplayName, 33, "MULTIPLE", 0),
+				Check:  testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", true),
+			},
+			{
 				Config: testKeycloakRealm_basic(realmName, realmDisplayName, realmDisplayNameHtml),
 				Check: resource.ComposeTestCheckFunc(
 					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", false),
@@ -848,6 +863,40 @@ func TestAccKeycloakRealm_securityDefenses(t *testing.T) {
 					testAccCheckKeycloakRealmSecurityDefensesHeaders("keycloak_realm.realm", "SAMEORIGIN"),
 					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", false),
 					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetectionFailureFactor("keycloak_realm.realm", 30),
+				),
+			},
+		},
+	})
+}
+
+func TestAccKeycloakRealm_securityDefensesEmpty(t *testing.T) {
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	realmDisplayName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealm_securityDefensesEmpty(realmName, realmDisplayName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmSecurityDefensesHeaders("keycloak_realm.realm", "SAMEORIGIN"),
+					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", false),
+				),
+			},
+			{
+				Config: testKeycloakRealm_securityDefenses(realmName, realmDisplayName, "DENY", 33),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmSecurityDefensesHeaders("keycloak_realm.realm", "DENY"),
+					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", true),
+				),
+			},
+			{
+				Config: testKeycloakRealm_securityDefensesEmpty(realmName, realmDisplayName),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmSecurityDefensesHeaders("keycloak_realm.realm", "SAMEORIGIN"),
+					testAccCheckKeycloakRealmSecurityDefensesBruteForceDetection("keycloak_realm.realm", false),
 				),
 			},
 		},
@@ -2258,6 +2307,17 @@ resource "keycloak_realm" "realm" {
 	}
 }
 	`, realm, realmDisplayName, xFrameOptions, maxLoginFailures)
+}
+
+func testKeycloakRealm_securityDefensesEmpty(realm, realmDisplayName string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm        = "%s"
+	enabled      = true
+	display_name = "%s"
+	security_defenses {}
+}
+	`, realm, realmDisplayName)
 }
 
 func testKeycloakRealm_passwordPolicy(realm, realmDisplayName, passwordPolicy string) string {

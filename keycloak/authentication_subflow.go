@@ -13,7 +13,7 @@ type AuthenticationSubFlow struct {
 	ParentFlowAlias string `json:"-"`
 	ProviderId      string `json:"providerId"` // "basic-flow" or "client-flow" or form-flow see /keycloak/server-spi/src/main/java/org/keycloak/models/AuthenticationFlowModel.java
 	TopLevel        bool   `json:"topLevel"`   // should only be false if this is a subflow
-	BuiltIn         bool   `json:"builtIn"`    // this controls whether this flow can be edited from the console. it can be updated, but this provider will only set it to `true`
+	BuiltIn         bool   `json:"builtIn"`    // whether this flow is one of the flows Keycloak creates itself. this provider creates flows with `false` and never changes the value of an existing flow
 	Description     string `json:"description"`
 	//execution part
 	Authenticator string `json:"-"` //can be any authenticator see /auth/admin/master/console/#/server-info/providers (not limited to the authenticator spi section) for example could also be part of the form-action spi
@@ -87,10 +87,15 @@ func (keycloakClient *KeycloakClient) getExecutionId(ctx context.Context, authen
 }
 
 func (keycloakClient *KeycloakClient) UpdateAuthenticationSubFlow(ctx context.Context, authenticationSubFlow *AuthenticationSubFlow) error {
+	// An imported built-in subflow must keep its builtIn value: Keycloak 26 stores whatever it is sent, and 27 rejects a changed value with a 400
+	existingFlow, err := keycloakClient.GetAuthenticationFlow(ctx, authenticationSubFlow.RealmId, authenticationSubFlow.Id)
+	if err != nil {
+		return err
+	}
 	authenticationSubFlow.TopLevel = false
-	authenticationSubFlow.BuiltIn = false
+	authenticationSubFlow.BuiltIn = existingFlow.BuiltIn
 
-	err := keycloakClient.put(ctx, fmt.Sprintf("/realms/%s/authentication/flows/%s", authenticationSubFlow.RealmId, authenticationSubFlow.Id), authenticationSubFlow)
+	err = keycloakClient.put(ctx, fmt.Sprintf("/realms/%s/authentication/flows/%s", authenticationSubFlow.RealmId, authenticationSubFlow.Id), authenticationSubFlow)
 
 	if err != nil {
 		return err

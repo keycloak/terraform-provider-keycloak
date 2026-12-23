@@ -1257,7 +1257,7 @@ func getRealmFromData(data *schema.ResourceData, keycloakVersion *version.Versio
 	}
 
 	//security defenses
-	if v, ok := data.GetOk("security_defenses"); ok {
+	if v, ok := data.GetOk("security_defenses"); ok && v.([]interface{})[0] != nil {
 		securityDefensesSettings := v.([]interface{})[0].(map[string]interface{})
 
 		headersConfig := securityDefensesSettings["headers"].([]interface{})
@@ -1697,10 +1697,10 @@ func setRealmData(data *schema.ResourceData, realm *keycloak.Realm, keycloakVers
 		data.Set("internationalization", nil)
 	}
 
-	if v, ok := data.GetOk("security_defenses"); ok {
+	if v, ok := data.GetOk("security_defenses"); ok && v.([]interface{})[0] != nil {
 		oldHeadersConfig := v.([]interface{})[0].(map[string]interface{})["headers"].([]interface{})
 		if len(oldHeadersConfig) == 0 && !realm.BruteForceProtected {
-			data.Set("security_defenses", nil)
+			data.Set("security_defenses", []interface{}{make(map[string]interface{})})
 		} else if len(oldHeadersConfig) == 1 && realm.BruteForceProtected {
 			securityDefensesSettings := make(map[string]interface{})
 			securityDefensesSettings["headers"] = []interface{}{getHeaderSettings(realm)}
