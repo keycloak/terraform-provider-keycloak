@@ -1,5 +1,54 @@
 ## What's Changed
 
+## 5.12.0 (December 23, 2026)
+
+FEATURES:
+
+* feat: add keycloak_client_scope_assignments data source by @vbouchaud in https://github.com/keycloak/terraform-provider-keycloak/pull/1837
+* feat: add keycloak_authentication_execution_requirement resource by @nikowatari in https://github.com/keycloak/terraform-provider-keycloak/pull/1860
+
+DEPRECATIONS:
+
+* Deprecate client scope attributes in the keycloak_realm resource in favor of keycloak_client_scope_assignments by @vbouchaud in https://github.com/keycloak/terraform-provider-keycloak/pull/1837
+
+IMPROVEMENTS:
+
+* Update to Keycloak 26.8.4 by @sschu in https://github.com/keycloak/terraform-provider-keycloak/pull/1858
+* feat: add client_secret_wo to the social identity provider resources by @DrFaust92 in https://github.com/keycloak/terraform-provider-keycloak/pull/1838
+* test: stabilize the ambiguous authentication execution requirement test by @sschu in https://github.com/keycloak/terraform-provider-keycloak/pull/1865
+* test: fix flaky acceptance tests by @nikowatari in https://github.com/keycloak/terraform-provider-keycloak/pull/1863
+
+BUG FIXES:
+
+* fix: add provider_id to OIDC identity provider data and implement import test by @flow-of-water in https://github.com/keycloak/terraform-provider-keycloak/pull/1840
+* fix: reject incomplete identity provider import IDs by @piguagua in https://github.com/keycloak/terraform-provider-keycloak/pull/1842
+* fix(keycloak_required_action): keep the current priority when it is not set by @samuel7james in https://github.com/keycloak/terraform-provider-keycloak/pull/1839
+* fix: read authorization resource attributes into state by @EliSauder in https://github.com/keycloak/terraform-provider-keycloak/pull/1824
+* fix: add allow_utf8 field to Keycloak realm data source by @omarsamir27 in https://github.com/keycloak/terraform-provider-keycloak/pull/1677
+* fix(keycloak_openid_client): do not send computed client_secret on update by @chernetskyi in https://github.com/keycloak/terraform-provider-keycloak/pull/1855
+* fix(keycloak_openid_client): allow web_origins when only the JWT authorization grant is enabled by @tobiasfranke-ecolytiq in https://github.com/keycloak/terraform-provider-keycloak/pull/1851
+* fix(keycloak_authentication_subflow): keep builtIn when updating a built-in flow by @nikowatari in https://github.com/keycloak/terraform-provider-keycloak/pull/1859
+* fix: don't treat a 404 with a text or HTML body as a deleted resource by @cpesch in https://github.com/keycloak/terraform-provider-keycloak/pull/1821
+* fix(keycloak_realm): accept an empty security_defenses block by @1Mangesh1 in https://github.com/keycloak/terraform-provider-keycloak/pull/1861
+* fix: use exact authorization name lookups by @Breee in https://github.com/keycloak/terraform-provider-keycloak/pull/1867
+
+Huge thanks to all the individuals who have contributed towards this release:
+
+- [vbouchaud](https://github.com/vbouchaud)
+- [flow-of-water](https://github.com/flow-of-water)
+- [piguagua](https://github.com/piguagua)
+- [samuel7james](https://github.com/samuel7james)
+- [EliSauder](https://github.com/EliSauder)
+- [DrFaust92](https://github.com/DrFaust92)
+- [omarsamir27](https://github.com/omarsamir27)
+- [chernetskyi](https://github.com/chernetskyi)
+- [tobiasfranke-ecolytiq](https://github.com/tobiasfranke-ecolytiq)
+- [nikowatari](https://github.com/nikowatari)
+- [cpesch](https://github.com/cpesch)
+- [1Mangesh1](https://github.com/1Mangesh1)
+- [Breee](https://github.com/Breee)
+
+
 ## 5.11.0 (November 20, 2026)
 
 FEATURES:
