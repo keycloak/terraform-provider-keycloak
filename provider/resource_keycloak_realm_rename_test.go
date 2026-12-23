@@ -21,11 +21,12 @@ func testAccRefreshClientToken(*terraform.State) error {
 	return keycloakClient.Refresh(testCtx)
 }
 
+// Most tests in this file are not parallel: after a rename, or when it only knows the internal id, the provider lists
+// all realms to find the right one. Keycloak answers 400 if another test deletes a realm at that moment.
+
 // Walks through the migration path: a group that identifies its realm by name is switched to
 // realm_internal_id, after which the realm is renamed. The group must be neither replaced nor drift.
 func TestAccKeycloakRealm_renameWithRealmInternalIdChildren(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -124,8 +125,6 @@ resource "keycloak_group" "group" {
 // (whose parentId is the realm's internal id), realm roles (containerId) and resources with
 // an id that contains the realm name.
 func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -138,9 +137,21 @@ func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
 		"keycloak_authentication_flow.flow",
 		"keycloak_authentication_execution.execution",
 		"keycloak_authentication_execution_config.config",
+		"keycloak_authentication_execution_requirement.requirement",
 		"keycloak_oidc_identity_provider.oidc",
 		"keycloak_hardcoded_role_identity_provider_mapper.mapper",
 		"keycloak_organization.organization",
+	}
+
+	config := func(realm string) string {
+		return testKeycloakRealmRename_mixedChildren(realm) + `
+resource "keycloak_authentication_execution_requirement" "requirement" {
+	realm_internal_id = keycloak_realm.realm.internal_id
+	parent_flow_alias = "browser"
+	authenticator     = "auth-spnego"
+	requirement       = "ALTERNATIVE"
+}
+`
 	}
 
 	ids := map[string]string{}
@@ -165,12 +176,12 @@ func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
 		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
-				Config: testKeycloakRealmRename_mixedChildren(realmName),
+				Config: config(realmName),
 				Check:  recordIds,
 			},
 			{
 				// data sources are read while planning, before the realm has been renamed
-				Config: testKeycloakRealmRename_mixedChildren(renamedRealmName) + `
+				Config: config(renamedRealmName) + `
 data "keycloak_group" "group" {
 	realm_internal_id = keycloak_realm.realm.internal_id
 	name       = "group"
@@ -204,7 +215,7 @@ data "keycloak_group" "group" {
 			},
 			{
 				// a follow-up change must still work on the renamed realm
-				Config: testKeycloakRealmRename_mixedChildren(renamedRealmName) + `
+				Config: config(renamedRealmName) + `
 data "keycloak_group" "group" {
 	realm_internal_id = keycloak_realm.realm.internal_id
 	name       = "group"
@@ -333,8 +344,6 @@ resource "keycloak_authentication_execution_config" "config" {
 // Upgrading from a provider version without realm_internal_id: nothing may change in the plan, switching
 // to realm_internal_id must not replace anything, and the realm can be renamed afterwards.
 func TestAccKeycloakRealm_renameAfterUpgrade(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -402,7 +411,6 @@ func TestAccKeycloakRealm_renameAfterUpgrade(t *testing.T) {
 func TestAccKeycloakRealm_renameWithAdminPermissions(t *testing.T) {
 	skipIfVersionIsLessThan(testCtx, t, keycloakClient, keycloak.Version_26_2)
 	skipIfFGAPv2NotEnabled(testCtx, t, keycloakClient)
-	t.Parallel()
 
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
@@ -501,7 +509,6 @@ resource "keycloak_role_admin_permissions" "role" {
 func TestAccKeycloakRealm_renameWithOrganizationAdminPermissions(t *testing.T) {
 	skipIfVersionIsLessThan(testCtx, t, keycloakClient, keycloak.Version_26_7)
 	skipIfFGAPv2NotEnabled(testCtx, t, keycloakClient)
-	t.Parallel()
 
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
@@ -634,15 +641,11 @@ func TestAccKeycloakRealm_uuidOfRealmCreatedOutsideTerraform(t *testing.T) {
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	realmInternalId := acctest.RandomWithPrefix("uuid")
 
-	// Another client, so the client used by the provider keeps the token it got before the realm existed. It reads
-	// the process-wide credentials, which the provider tests that run in parallel change, so it is created before
-	// this test becomes parallel.
+	// Another client, so the client used by the provider keeps the token it got before the realm existed.
 	otherClient, err := keycloak.NewKeycloakClient(testCtx, os.Getenv("KEYCLOAK_URL"), "", os.Getenv("KEYCLOAK_ADMIN_URL"), os.Getenv("KEYCLOAK_CLIENT_ID"), os.Getenv("KEYCLOAK_CLIENT_SECRET"), os.Getenv("KEYCLOAK_REALM"), os.Getenv("KEYCLOAK_USER"), os.Getenv("KEYCLOAK_PASSWORD"), "", "", "", "", "", true, 120, os.Getenv("KEYCLOAK_TLS_CA_CERT"), false, os.Getenv("KEYCLOAK_TLS_CLIENT_CERT"), os.Getenv("KEYCLOAK_TLS_CLIENT_KEY"), "", false, map[string]string{}, os.Getenv("KEYCLOAK_VERSION"))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	t.Parallel()
 
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,

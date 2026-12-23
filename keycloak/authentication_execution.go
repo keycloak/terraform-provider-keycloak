@@ -47,12 +47,15 @@ type AuthenticationExecutionInfo struct {
 	AuthenticationConfig string `json:"authenticationConfig"`
 	AuthenticationFlow   bool   `json:"authenticationFlow"`
 	Configurable         bool   `json:"configurable"`
+	DisplayName          string `json:"displayName"` // the alias of the flow if this execution is a subflow
 	FlowId               string `json:"flowId"`
 	Index                int    `json:"index"`
 	Level                int    `json:"level"`
 	ProviderId           string `json:"providerId"`
 	Requirement          string `json:"requirement"`
 	Priority             int    `json:"priority"`
+
+	RequirementChoices []string `json:"requirementChoices"` // the requirements this execution or subflow supports
 }
 
 type AuthenticationExecutionList []*AuthenticationExecutionInfo

@@ -27,7 +27,7 @@ resource keycloak_openid_client test {
 data keycloak_openid_client_authorization_policy default {
 	realm_id           = keycloak_realm.realm.id
 	resource_server_id = keycloak_openid_client.test.resource_server_id
-	name               = "default"
+	name               = "Default Permission"
 }
 
 resource keycloak_openid_client_authorization_resource test {
