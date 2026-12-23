@@ -214,6 +214,32 @@ func TestAccKeycloakOrganization_multiValuedAttributeNoDrift(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakOrganization_attributeKnownAfterApply(t *testing.T) {
+	config := testKeycloakOrganization_attributeKnownAfterApply(acctest.RandomWithPrefix("tf-acc"))
+
+	runTestAttributeKnownAfterApply(t, "keycloak_organization.organization", config, testAccCheckKeycloakOrganizationDestroy())
+}
+
+func TestAccKeycloakOrganization_attributeWithEmptyValue(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	runTestAttributeWithEmptyValue(t, testAttributeWithEmptyValue{
+		resourceName: "keycloak_organization.organization",
+		config: func(attributeName, attributeValue string) string {
+			return testKeycloakOrganization_attributes(name, attributeName, attributeValue)
+		},
+		getAttributes: func(state *terraform.State) (map[string][]string, error) {
+			organization, err := getOrganizationFromState(state, "keycloak_organization.organization")
+			if err != nil {
+				return nil, err
+			}
+			return organization.Attributes, nil
+		},
+		created:      map[string][]string{"empty": {""}},
+		checkDestroy: testAccCheckKeycloakOrganizationDestroy(),
+	})
+}
+
 func testAccCheckKeycloakOrganizationExists(resourceName string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		_, err := getOrganizationFromState(s, resourceName)
@@ -388,4 +414,23 @@ resource "keycloak_organization" "organization" {
 	}
 }
 	`, testAccRealm.Realm, organizationName, attributeName, attributeValue)
+}
+
+func testKeycloakOrganization_attributeKnownAfterApply(organization string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_organization" "organization" {
+	name     = "%s"
+	realm    = data.keycloak_realm.realm.id
+
+	domain {
+		name     = "example.com"
+		verified = true
+	}
+	%s
+}
+	`, testAccRealm.Realm, organization, testAttributesKnownAfterApply)
 }

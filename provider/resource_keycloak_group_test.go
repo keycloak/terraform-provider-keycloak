@@ -219,6 +219,36 @@ func TestAccKeycloakGroup_multiValuedAttributeNoDrift(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakGroup_attributeKnownAfterApply(t *testing.T) {
+	t.Parallel()
+
+	config := testKeycloakGroup_attributeKnownAfterApply(acctest.RandomWithPrefix("tf-acc"))
+
+	runTestAttributeKnownAfterApply(t, "keycloak_group.group", config, testAccCheckKeycloakGroupDestroy())
+}
+
+func TestAccKeycloakGroup_attributeWithEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	runTestAttributeWithEmptyValue(t, testAttributeWithEmptyValue{
+		resourceName: "keycloak_group.group",
+		config: func(attributeName, attributeValue string) string {
+			return testKeycloakGroup_basic(name, attributeName, attributeValue)
+		},
+		getAttributes: func(state *terraform.State) (map[string][]string, error) {
+			group, err := getGroupFromState(state, "keycloak_group.group")
+			if err != nil {
+				return nil, err
+			}
+			return group.Attributes, nil
+		},
+		created:      map[string][]string{"empty": {""}},
+		checkDestroy: testAccCheckKeycloakGroupDestroy(),
+	})
+}
+
 func TestAccKeycloakGroup_updateGroupName(t *testing.T) {
 	t.Parallel()
 
@@ -555,6 +585,20 @@ resource "keycloak_group" "group" {
 	}
 }
 	`, testAccRealm.Realm, strings.ReplaceAll(group, "\\", "\\\\"), attributeName, attributeValue)
+}
+
+func testKeycloakGroup_attributeKnownAfterApply(group string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_group" "group" {
+	name     = "%s"
+	realm_id = data.keycloak_realm.realm.id
+	%s
+}
+	`, testAccRealm.Realm, group, testAttributesKnownAfterApply)
 }
 
 func testKeycloakGroup_basicWithOrganization(organization, group string, attributeName string, attributeValue string) string {

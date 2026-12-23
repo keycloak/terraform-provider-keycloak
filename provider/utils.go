@@ -129,6 +129,18 @@ func stringPointer(s string) *string {
 // suppresses diffs when the order of multiple attribute values changed.
 func suppressDiffForMultivalueAttributeOrder() schema.SchemaDiffSuppressFunc {
 	return func(k, old, new string, d *schema.ResourceData) bool {
+		// The number of attributes, not a value. If a value is known only after the apply, this is the only entry that marks the
+		// whole map as unknown. Its old and new string are both empty then, so it looks like there is no change.
+		if k == "attributes.%" {
+			return false
+		}
+
+		// The SDK passes an empty string for a missing attribute, and doesn't ask about a value that stays the same. So if both
+		// are empty, an attribute with an empty value is added or removed.
+		if old == "" && new == "" {
+			return false
+		}
+
 		oldParts := strings.Split(old, MULTIVALUE_ATTRIBUTE_SEPARATOR)
 		newParts := strings.Split(new, MULTIVALUE_ATTRIBUTE_SEPARATOR)
 		slices.Sort(oldParts)
