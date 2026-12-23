@@ -80,10 +80,10 @@ masterRealmAdminRole=$(get "/realms/master/roles" | jq -r '
 ')
 masterRealmAdminRoleId=$(echo ${masterRealmAdminRole} | jq -r '.id')
 
-terraformClientServiceAccount=$(get "/realms/master/clients/${KEYCLOAK_CLIENT_ID}/service-account-user")
-terraformClientServiceAccountId=$(echo ${terraformClientServiceAccount} | jq -r '.id')
-terraformClientJWTServiceAccount=$(get "/realms/master/clients/${KEYCLOAK_CLIENT_JWT_ID}/service-account-user")
-terraformClientJWTServiceAccountId=$(echo ${terraformClientJWTServiceAccount} | jq -r '.id')
+terraformClientServiceAccount=$(get "/realms/master/users?username=service-account-${KEYCLOAK_CLIENT_ID}&exact=true")
+terraformClientServiceAccountId=$(echo "${terraformClientServiceAccount}" | jq -er '.[0].id')
+terraformClientJWTServiceAccount=$(get "/realms/master/users?username=service-account-${KEYCLOAK_CLIENT_JWT_ID}&exact=true")
+terraformClientJWTServiceAccountId=$(echo "${terraformClientJWTServiceAccount}" | jq -er '.[0].id')
 
 serviceAccountAdminRoleMapping=$(jq -n "[{
     clientRole: false,

@@ -584,11 +584,11 @@ func isOpenidClientSecretConfigured(data *schema.ResourceData) bool {
 func setOpenidClientData(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData, client *keycloak.OpenidClient) error {
 	var serviceAccountUserId string
 	if client.ServiceAccountsEnabled {
-		serviceAccountUser, err := keycloakClient.GetOpenidClientServiceAccountUserId(ctx, client.RealmId, client.Id)
+		userId, err := keycloakClient.ResolveOpenidClientServiceAccountUserId(ctx, client.RealmId, client.Id)
 		if err != nil {
 			return err
 		}
-		serviceAccountUserId = serviceAccountUser.Id
+		serviceAccountUserId = userId
 	}
 	data.SetId(client.Id)
 	data.Set("client_id", client.ClientId)
