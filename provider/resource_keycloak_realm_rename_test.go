@@ -634,9 +634,7 @@ func TestAccKeycloakRealm_uuidOfRealmCreatedOutsideTerraform(t *testing.T) {
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	realmInternalId := acctest.RandomWithPrefix("uuid")
 
-	// Another client, so the client used by the provider keeps the token it got before the realm existed. It reads
-	// the process-wide credentials, which the provider tests that run in parallel change, so it is created before
-	// this test becomes parallel.
+	// Another client, so the client used by the provider keeps the token it got before the realm existed.
 	otherClient, err := keycloak.NewKeycloakClient(testCtx, os.Getenv("KEYCLOAK_URL"), "", os.Getenv("KEYCLOAK_ADMIN_URL"), os.Getenv("KEYCLOAK_CLIENT_ID"), os.Getenv("KEYCLOAK_CLIENT_SECRET"), os.Getenv("KEYCLOAK_REALM"), os.Getenv("KEYCLOAK_USER"), os.Getenv("KEYCLOAK_PASSWORD"), "", "", "", "", "", true, 120, os.Getenv("KEYCLOAK_TLS_CA_CERT"), false, os.Getenv("KEYCLOAK_TLS_CLIENT_CERT"), os.Getenv("KEYCLOAK_TLS_CLIENT_KEY"), "", false, map[string]string{}, os.Getenv("KEYCLOAK_VERSION"))
 	if err != nil {
 		t.Fatal(err)
