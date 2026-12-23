@@ -828,6 +828,9 @@ resource "keycloak_openid_client" "client" {
 
 	access_type                  = "PUBLIC"
 	direct_access_grants_enabled = true
+
+	# deleting the user and the client of a session at the same time can end in a database deadlock
+	depends_on = [keycloak_user.user]
 }
 
 resource "keycloak_user" "user" {
@@ -861,6 +864,9 @@ resource "keycloak_openid_client" "client" {
 
 	access_type                  = "PUBLIC"
 	direct_access_grants_enabled = true
+
+	# deleting the user and the client of a session at the same time can end in a database deadlock
+	depends_on = [keycloak_user.user]
 }
 
 resource "keycloak_user" "user" {
@@ -897,6 +903,9 @@ resource "keycloak_openid_client" "client" {
 
 	access_type                  = "PUBLIC"
 	direct_access_grants_enabled = true
+
+	# deleting the user and the client of a session at the same time can end in a database deadlock
+	depends_on = [keycloak_user.user]
 }
 
 resource "keycloak_openid_client" "password_source" {

@@ -11,9 +11,10 @@ import (
 	"github.com/keycloak/terraform-provider-keycloak/keycloak"
 )
 
-func TestAccKeycloakOpenidClientAuthorizationClientScopePolicy_basic(t *testing.T) {
-	t.Parallel()
+// The tests in this file are not parallel: when a client scope is deleted, Keycloak goes through the client scope
+// policies of all realms, and answers 500 if one of them is deleted at the same time.
 
+func TestAccKeycloakOpenidClientAuthorizationClientScopePolicy_basic(t *testing.T) {
 	clientId := acctest.RandomWithPrefix("tf-acc")
 	clientScopeName := acctest.RandomWithPrefix("tf-acc")
 
@@ -31,8 +32,6 @@ func TestAccKeycloakOpenidClientAuthorizationClientScopePolicy_basic(t *testing.
 }
 
 func TestAccKeycloakOpenidClientAuthorizationClientScopePolicy_multiple(t *testing.T) {
-	t.Parallel()
-
 	clientId := acctest.RandomWithPrefix("tf-acc")
 	var clientScopeNames []string
 	for i := 0; i < acctest.RandIntRange(7, 12); i++ {
