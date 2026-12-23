@@ -975,6 +975,76 @@ func TestAccKeycloakOpenidClient_import(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakOpenidClient_importBuiltInRealmManagement(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakOpenidClientNotDestroyed(),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					err := keycloakClient.NewRealm(testCtx, &keycloak.Realm{
+						Realm:   realmName,
+						Enabled: true,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					t.Cleanup(func() {
+						if err := keycloakClient.DeleteRealm(testCtx, realmName); err != nil {
+							t.Logf("failed to clean up realm %s: %s", realmName, err)
+						}
+					})
+				},
+				Config: testKeycloakOpenidClient_importRealmManagement(realmName),
+				Check:  testAccCheckKeycloakOpenidClientExistsWithEnabledStatus("keycloak_openid_client.client", true),
+			},
+		},
+	})
+}
+
+func TestAccKeycloakOpenidClient_importWithExplicitFields(t *testing.T) {
+	t.Parallel()
+	clientId := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		// Adopted clients are only removed from the state on destroy.
+		CheckDestroy: testAccCheckKeycloakOpenidClientNotDestroyed(),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					// Create the client out-of-band so that the resource can
+					// only import it, never create it.
+					client := &keycloak.OpenidClient{
+						ClientId:            clientId,
+						RealmId:             testAccRealm.Realm,
+						Name:                clientId,
+						PublicClient:        true,
+						StandardFlowEnabled: true,
+						FullScopeAllowed:    false,
+					}
+					if err := keycloakClient.NewOpenidClient(testCtx, client); err != nil {
+						t.Fatal(err)
+					}
+				},
+				// Import a client whose configuration explicitly sets mutable
+				// attributes must still send an update request; the description
+				// check proves that the update was applied to the existing
+				// client.
+				Config: testKeycloakOpenidClient_importWithExplicitFields(clientId),
+				Check:  testAccCheckKeycloakOpenidClientDescription("keycloak_openid_client.client", "imported with explicit configuration"),
+			},
+		},
+	})
+}
+
 func TestAccKeycloakOpenidClient_useRefreshTokens(t *testing.T) {
 	t.Parallel()
 	clientId := acctest.RandomWithPrefix("tf-acc")
@@ -1920,6 +1990,21 @@ func testAccCheckKeycloakOpenidClientExistsWithEnabledStatus(resourceName string
 	}
 }
 
+func testAccCheckKeycloakOpenidClientDescription(resourceName string, description string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		client, err := getOpenidClientFromState(s, resourceName)
+		if err != nil {
+			return err
+		}
+
+		if client.Description != description {
+			return fmt.Errorf("expected openid client to have description %q, but got %q", description, client.Description)
+		}
+
+		return nil
+	}
+}
+
 func testAccCheckKeycloakOpenidClientExistsWithRegeneratedSecret(resourceName string, client *keycloak.OpenidClient) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		c, err := getOpenidClientFromState(s, resourceName)
@@ -2675,6 +2760,38 @@ resource "keycloak_openid_client" "client" {
 	import      = true
 }
 	`, testAccRealm.Realm, clientId, enabled)
+}
+
+func testKeycloakOpenidClient_importRealmManagement(realm string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_openid_client" "client" {
+	client_id   = "realm-management"
+	realm_id    = data.keycloak_realm.realm.id
+	access_type = "BEARER-ONLY"
+	import      = true
+}
+	`, realm)
+}
+
+func testKeycloakOpenidClient_importWithExplicitFields(clientId string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_openid_client" "client" {
+	client_id   = "%s"
+	realm_id    = data.keycloak_realm.realm.id
+	access_type = "PUBLIC"
+	enabled     = true
+	description = "imported with explicit configuration"
+	import      = true
+}
+	`, testAccRealm.Realm, clientId)
 }
 
 func testAccKeycloakOpenidClientWithDescription(realm, clientId, description string) string {

@@ -476,6 +476,39 @@ func TestAccKeycloakRole_import(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakRole_importBuiltInRealmManagementRole(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy: testAccCheckKeycloakRoleNotDestroyed(),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					err := keycloakClient.NewRealm(testCtx, &keycloak.Realm{
+						Realm:   realmName,
+						Enabled: true,
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					t.Cleanup(func() {
+						if err := keycloakClient.DeleteRealm(testCtx, realmName); err != nil {
+							t.Logf("failed to clean up realm %s: %s", realmName, err)
+						}
+					})
+				},
+				Config: testKeycloakRole_importRealmManagementRole(realmName),
+				Check:  testAccCheckKeycloakRoleExists("keycloak_role.imported-realm-management-role"),
+			},
+		},
+	})
+}
+
 func testAccCheckKeycloakRoleNotDestroyed() resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
@@ -912,6 +945,28 @@ resource "keycloak_role" "imported-client-role" {
 	import 		= true
 }
 	`, testAccRealm.Realm, clientId, name)
+}
+
+func testKeycloakRole_importRealmManagementRole(realm string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_openid_client" "realm-management" {
+	realm_id    = data.keycloak_realm.realm.id
+	client_id   = "realm-management"
+	access_type = "BEARER-ONLY"
+	import      = true
+}
+
+resource "keycloak_role" "imported-realm-management-role" {
+	realm_id  = data.keycloak_realm.realm.id
+	client_id = keycloak_openid_client.realm-management.id
+	name      = "manage-realm"
+	import    = true
+}
+	`, realm)
 }
 
 func testKeycloakRole_importAndModifyClientRole(name, clientId, newDescription string) string {

@@ -117,10 +117,6 @@ func resourceKeycloakRoleCreate(ctx context.Context, data *schema.ResourceData, 
 			return diag.FromErr(err)
 		}
 
-		if len(compositeRoles) != 0 {
-			role.Composite = true
-		}
-
 		existingRole, err := keycloakClient.GetRoleByName(ctx, realmId, clientId, name)
 		if err != nil {
 			return diag.FromErr(err)
@@ -129,21 +125,33 @@ func resourceKeycloakRoleCreate(ctx context.Context, data *schema.ResourceData, 
 		if err = mergo.Merge(role, existingRole); err != nil {
 			return diag.FromErr(err)
 		}
-		if err = keycloakClient.UpdateRole(ctx, role); err != nil {
-			return diag.FromErr(err)
-		}
 
-		existingCompositeRoles, err := keycloakClient.GetRoleComposites(ctx, role)
-		if err != nil {
-			return diag.FromErr(err)
-		}
-
-		if role.Composite && compositeRolesSpecified {
-			if err = keycloakClient.RemoveCompositesFromRole(ctx, role, existingCompositeRoles); err != nil {
+		_, descriptionSpecified := data.GetOkExists("description")
+		_, attributesSpecified := data.GetOkExists("attributes")
+		if descriptionSpecified || attributesSpecified {
+			if err = keycloakClient.UpdateRole(ctx, role); err != nil {
 				return diag.FromErr(err)
 			}
-			if err = keycloakClient.AddCompositesToRole(ctx, role, compositeRoles); err != nil {
+		}
+
+		if compositeRolesSpecified {
+			existingCompositeRoles, err := keycloakClient.GetRoleComposites(ctx, role)
+			if err != nil {
 				return diag.FromErr(err)
+			}
+
+			compositesToRemove := minusRoles(existingCompositeRoles, compositeRoles)
+			compositesToAdd := minusRoles(compositeRoles, existingCompositeRoles)
+
+			if len(compositesToRemove) != 0 {
+				if err = keycloakClient.RemoveCompositesFromRole(ctx, role, compositesToRemove); err != nil {
+					return diag.FromErr(err)
+				}
+			}
+			if len(compositesToAdd) != 0 {
+				if err = keycloakClient.AddCompositesToRole(ctx, role, compositesToAdd); err != nil {
+					return diag.FromErr(err)
+				}
 			}
 		}
 

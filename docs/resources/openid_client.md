@@ -183,7 +183,10 @@ is set to `true`.
   	}
 	```
 
-- `import` - (Optional) When `true`, the client with the specified `client_id` is assumed to already exist, and it will be imported into state instead of being created. This attribute is useful when dealing with clients that Keycloak creates automatically during realm creation, such as `account` and `admin-cli`. Note, that the client will not be removed during destruction if `import` is `true`.
+- `import` - (Optional) When `true`, the client with the specified `client_id` is assumed to already exist, and it will be imported into state instead of being created. This attribute is useful when dealing with clients that Keycloak creates automatically during realm creation, such as `account`, `admin-cli` or `realm-management`.
+  - Attributes that are not set in the configuration keep the value of the existing client instead of the schema default, so importing a client with a minimal configuration does not plan or perform any change to those attributes.
+  - An update request is only sent when the configuration explicitly sets at least one attribute that an update would sync (for example `description` or `full_scope_allowed`). This makes it possible to import built-in clients that Keycloak protects from updates (such as `realm-management`, which rejects update requests with a 403 error) by using a minimal configuration.
+  - Note that the client will not be removed during destruction if `import` is `true`.
 
 ## Attributes Reference
 

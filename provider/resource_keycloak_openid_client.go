@@ -65,9 +65,10 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			DiffSuppressFunc: suppressDiffWhenNotInConfig("name"),
 		},
 		"enabled": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  true,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          true,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("enabled"),
 		},
 		"description": {
 			Type:             schema.TypeString,
@@ -115,7 +116,8 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			Type:     schema.TypeString,
 			Optional: true,
 			// No validation is performed since Keycloak plugins can register custom client authenticators
-			Default: "client-secret",
+			Default:          "client-secret",
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("client_authenticator_type"),
 		},
 		"standard_flow_enabled": {
 			Type:     schema.TypeBool,
@@ -262,9 +264,10 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			},
 		},
 		"full_scope_allowed": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  true,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          true,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("full_scope_allowed"),
 		},
 		"consent_required": {
 			Type:     schema.TypeBool,
@@ -304,19 +307,22 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			DiffSuppressFunc: suppressDiffWhenNotInConfig("login_theme"),
 		},
 		"use_refresh_tokens": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  true,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          true,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("use_refresh_tokens"),
 		},
 		"use_refresh_tokens_client_credentials": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  false,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          false,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("use_refresh_tokens_client_credentials"),
 		},
 		"standard_token_exchange_enabled": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  false,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          false,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("standard_token_exchange_enabled"),
 		},
 		"allow_refresh_token_in_standard_token_exchange": {
 			Type:     schema.TypeString,
@@ -333,9 +339,10 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			DiffSuppressFunc: suppressDiffWhenNotInConfig("backchannel_logout_url"),
 		},
 		"backchannel_logout_session_required": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  true,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          true,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("backchannel_logout_session_required"),
 		},
 		"backchannel_logout_revoke_offline_sessions": {
 			Type:     schema.TypeBool,
@@ -347,9 +354,10 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			ValidateDiagFunc: validateExtraConfig(reflect.ValueOf(&keycloak.OpenidClientAttributes{}).Elem()),
 		},
 		"oauth2_device_authorization_grant_enabled": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  false,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          false,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("oauth2_device_authorization_grant_enabled"),
 		},
 		"oauth2_device_code_lifespan": {
 			Type:     schema.TypeString,
@@ -360,18 +368,20 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			Optional: true,
 		},
 		"oauth2_jwt_authorization_grant_enabled": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  false,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          false,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("oauth2_jwt_authorization_grant_enabled"),
 		},
 		"oauth2_jwt_authorization_grant_idp": {
 			Type:     schema.TypeString,
 			Optional: true,
 		},
 		"always_display_in_console": {
-			Type:     schema.TypeBool,
-			Optional: true,
-			Default:  false,
+			Type:             schema.TypeBool,
+			Optional:         true,
+			Default:          false,
+			DiffSuppressFunc: suppressDiffWhenNotInConfig("always_display_in_console"),
 		},
 		"import": {
 			Type:     schema.TypeBool,
@@ -693,6 +703,38 @@ func setOpenidClientData(ctx context.Context, keycloakClient *keycloak.KeycloakC
 	return nil
 }
 
+var importedOpenidClientIdentityAttributes = map[string]bool{
+	"realm_id":    true,
+	"client_id":   true,
+	"access_type": true,
+	"import":      true,
+}
+
+func openIdClientConfigSetsMutableAttribute(data *schema.ResourceData) bool {
+	rawConfig := data.GetRawConfig()
+	if rawConfig.IsNull() || !rawConfig.IsKnown() {
+		return false
+	}
+
+	for attribute := range resourceKeycloakOpenidClientSchema() {
+		if importedOpenidClientIdentityAttributes[attribute] {
+			continue
+		}
+
+		value := rawConfig.GetAttr(attribute)
+		if value.IsNull() || !value.IsKnown() {
+			continue
+		}
+		if value.Type().IsCollectionType() && value.LengthInt() == 0 {
+			continue
+		}
+
+		return true
+	}
+
+	return false
+}
+
 func resourceKeycloakOpenidClientCreate(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	keycloakClient := meta.(*keycloak.KeycloakClient)
 
@@ -716,9 +758,16 @@ func resourceKeycloakOpenidClientCreate(ctx context.Context, data *schema.Resour
 			return diag.FromErr(err)
 		}
 
-		err = keycloakClient.UpdateOpenidClient(ctx, client)
-		if err != nil {
-			return diag.FromErr(err)
+		// Only send an update request when the configuration explicitly sets
+		// something that must be synced to the existing client. Adopting a
+		// client without such configuration must not attempt an update, as
+		// some built-in clients (e.g. realm-management) cannot be modified
+		// through the API and Keycloak rejects the request with 403.
+		if openIdClientConfigSetsMutableAttribute(data) {
+			err = keycloakClient.UpdateOpenidClient(ctx, client)
+			if err != nil {
+				return diag.FromErr(err)
+			}
 		}
 	} else {
 		err = keycloakClient.NewOpenidClient(ctx, client)
