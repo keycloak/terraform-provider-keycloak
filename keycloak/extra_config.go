@@ -23,6 +23,10 @@ func unmarshalExtraConfig(data []byte, reflectValue reflect.Value, extraConfig *
 			if ok {
 				field := reflectValue.FieldByName(structField.Name)
 				if field.IsValid() && field.CanSet() {
+					if configValue == nil {
+						delete(*extraConfig, jsonKey)
+						continue
+					}
 					if field.Kind() == reflect.String {
 						field.SetString(configValue.(string))
 					} else if field.Kind() == reflect.Bool {
