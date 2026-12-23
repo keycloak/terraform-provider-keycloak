@@ -83,6 +83,7 @@ func mapFromAuthenticationExecutionInfoToData(ctx context.Context, keycloakClien
 	data.Set("realm_id", authenticationExecutionInfo.RealmId)
 	data.Set("parent_flow_alias", authenticationExecutionInfo.ParentFlowAlias)
 	data.Set("priority", authenticationExecutionInfo.Priority)
+	data.Set("direct_parent_flow_alias", authenticationExecutionInfo.DirectParentFlowAlias)
 
 	return nil
 }

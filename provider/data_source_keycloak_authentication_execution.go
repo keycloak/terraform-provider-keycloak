@@ -28,6 +28,10 @@ func dataSourceKeycloakAuthenticationExecution() *schema.Resource {
 				Type:     schema.TypeInt,
 				Computed: true,
 			},
+			"direct_parent_flow_alias": {
+				Type:     schema.TypeString,
+				Computed: true,
+			},
 		},
 	}
 }
