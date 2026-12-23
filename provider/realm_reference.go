@@ -46,6 +46,7 @@ var resourceRealmIDFormats = map[string]realmIDFormat{
 	"keycloak_role_admin_permissions":                            realmPrefixedID,
 	"keycloak_saml_client_default_scopes":                        realmPrefixedID,
 	"keycloak_user_groups":                                       realmPrefixedID,
+	"keycloak_user_otp_credential":                               realmPrefixedID,
 	"keycloak_user_roles":                                        realmPrefixedID,
 	"keycloak_users_admin_permissions":                           realmPrefixedID,
 	"keycloak_users_permissions":                                 realmNameID,
