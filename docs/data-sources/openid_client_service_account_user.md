@@ -7,6 +7,10 @@ page_title: "keycloak_openid_client_service_account_user Data Source"
 This data source can be used to fetch information about the service account user that is associated with an OpenID client
 that has service accounts enabled.
 
+On Keycloak 27.0 and newer, this data source needs permission to view users, such as the `view-users` role of the
+`realm-management` client. If you only need the ID of the user, use the `service_account_user_id` attribute of the
+`keycloak_openid_client` resource or data source, which does not need this permission.
+
 ## Example Usage
 
 In this example, we'll create an OpenID client with service accounts enabled. This causes Keycloak to create a special user

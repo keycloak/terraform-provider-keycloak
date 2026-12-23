@@ -98,11 +98,56 @@ type OpenidAuthenticationFlowBindingOverrides struct {
 }
 
 func (keycloakClient *KeycloakClient) GetOpenidClientServiceAccountUserId(ctx context.Context, realmId, clientId string) (*User, error) {
+	userId, err := keycloakClient.getServiceAccountUserIdFromRepresentation(ctx, realmId, clientId)
+	if err != nil {
+		return nil, err
+	}
+
+	if userId == "" {
+		return keycloakClient.getLegacyServiceAccountUser(ctx, realmId, clientId)
+	}
+
+	return keycloakClient.GetUser(ctx, realmId, userId)
+}
+
+func (keycloakClient *KeycloakClient) ResolveOpenidClientServiceAccountUserId(ctx context.Context, realmId, clientId string) (string, error) {
+	userId, err := keycloakClient.getServiceAccountUserIdFromRepresentation(ctx, realmId, clientId)
+	if err != nil || userId != "" {
+		return userId, err
+	}
+
+	user, err := keycloakClient.getLegacyServiceAccountUser(ctx, realmId, clientId)
+	if err != nil {
+		return "", err
+	}
+
+	return user.Id, nil
+}
+
+// Keycloak 27.0 added serviceAccountUserId to the client representation and
+// removed the service-account-user endpoint. Before 27.0 this id is empty.
+func (keycloakClient *KeycloakClient) getServiceAccountUserIdFromRepresentation(ctx context.Context, realmId, clientId string) (string, error) {
+	var client struct {
+		ServiceAccountUserId string `json:"serviceAccountUserId"`
+	}
+
+	err := keycloakClient.get(ctx, fmt.Sprintf("/realms/%s/clients/%s", realmId, clientId), &client, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return client.ServiceAccountUserId, nil
+}
+
+func (keycloakClient *KeycloakClient) getLegacyServiceAccountUser(ctx context.Context, realmId, clientId string) (*User, error) {
 	var serviceAccountUser User
 
 	err := keycloakClient.get(ctx, fmt.Sprintf("/realms/%s/clients/%s/service-account-user", realmId, clientId), &serviceAccountUser, nil)
+	if ErrorIs404(err) {
+		return nil, fmt.Errorf("client %s has no service account user", clientId)
+	}
 	if err != nil {
-		return &serviceAccountUser, err
+		return nil, err
 	}
 
 	serviceAccountUser.RealmId = realmId
