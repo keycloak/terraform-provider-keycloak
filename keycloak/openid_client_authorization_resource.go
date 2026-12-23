@@ -46,20 +46,20 @@ func (keycloakClient *KeycloakClient) GetOpenidClientAuthorizationResource(ctx c
 
 func (keycloakClient *KeycloakClient) GetOpenidClientAuthorizationResourceByName(ctx context.Context, realmId, resourceServerId, name string) (*OpenidClientAuthorizationResource, error) {
 	var resources []OpenidClientAuthorizationResource
-	params := map[string]string{"name": name}
+	params := map[string]string{"name": name, "exactName": "true"}
 	err := keycloakClient.get(ctx, fmt.Sprintf("/realms/%s/clients/%s/authz/resource-server/resource", realmId, resourceServerId), &resources, params)
 	if err != nil {
 		return nil, err
 	}
-	// Keycloak 26.5+ no longer creates default resources automatically
-	if len(resources) == 0 {
-		return nil, nil
+	for _, resource := range resources {
+		if resource.Name != name {
+			continue
+		}
+		resource.RealmId = realmId
+		resource.ResourceServerId = resourceServerId
+		return &resource, nil
 	}
-	resource := resources[0]
-	resource.RealmId = realmId
-	resource.ResourceServerId = resourceServerId
-	resource.Name = name
-	return &resource, nil
+	return nil, nil
 }
 
 func (keycloakClient *KeycloakClient) UpdateOpenidClientAuthorizationResource(ctx context.Context, resource *OpenidClientAuthorizationResource) error {
