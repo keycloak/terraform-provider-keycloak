@@ -360,6 +360,14 @@ func TestAccKeycloakRole_multiValuedAttributeNoDrift(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakRole_attributeKnownAfterApply(t *testing.T) {
+	t.Parallel()
+
+	config := testKeycloakRole_attributeKnownAfterApply(acctest.RandomWithPrefix("tf-acc"))
+
+	runTestAttributeKnownAfterApply(t, "keycloak_role.role", config, testAccCheckKeycloakRoleDestroy())
+}
+
 func TestAccKeycloakRole_importWithAttributes(t *testing.T) {
 	t.Parallel()
 	roleName := acctest.RandomWithPrefix("tf-acc")
@@ -809,6 +817,20 @@ resource "keycloak_role" "role" {
 	}
 }
 	`, testAccRealm.Realm, role, attributeName, attributeValue)
+}
+
+func testKeycloakRole_attributeKnownAfterApply(role string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_role" "role" {
+	name     = "%s"
+	realm_id = data.keycloak_realm.realm.id
+	%s
+}
+	`, testAccRealm.Realm, role, testAttributesKnownAfterApply)
 }
 
 func testKeycloakRole_importRealmRoleWithAttributes(role, attributeName, attributeValue string) string {
