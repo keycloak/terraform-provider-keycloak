@@ -288,12 +288,24 @@ func resourceKeycloakOpenidClientSchema() map[string]*schema.Schema {
 			Elem: &schema.Resource{
 				Schema: map[string]*schema.Schema{
 					"browser_id": {
-						Type:     schema.TypeString,
-						Optional: true,
+						Type:        schema.TypeString,
+						Optional:    true,
+						Description: "Browser flow ID to use for this client.",
+					},
+					"browser_alias": {
+						Type:        schema.TypeString,
+						Optional:    true,
+						Description: "Browser flow alias to use for this client. The provider will look up the flow ID.",
 					},
 					"direct_grant_id": {
-						Type:     schema.TypeString,
-						Optional: true,
+						Type:        schema.TypeString,
+						Optional:    true,
+						Description: "Direct grant flow ID to use for this client.",
+					},
+					"direct_grant_alias": {
+						Type:        schema.TypeString,
+						Optional:    true,
+						Description: "Direct grant flow alias to use for this client. The provider will look up the flow ID.",
 					},
 				},
 			},
@@ -390,10 +402,11 @@ func resourceKeycloakOpenidClientDiff() schema.CustomizeDiffFunc {
 		customdiff.ComputedIf("client_secret", func(ctx context.Context, d *schema.ResourceDiff, meta interface{}) bool {
 			return d.HasChange("client_secret_regenerate_when_changed")
 		}),
+		validateAuthenticationFlowBindingOverridesDiff,
 	)
 }
 
-func getOpenidClientFromData(data *schema.ResourceData) (*keycloak.OpenidClient, error) {
+func getOpenidClientFromData(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData) (*keycloak.OpenidClient, error) {
 	validRedirectUris := make([]string, 0)
 	webOrigins := make([]string, 0)
 	validPostLogoutRedirectUris := make([]string, 0)
@@ -555,9 +568,33 @@ func getOpenidClientFromData(data *schema.ResourceData) (*keycloak.OpenidClient,
 	if v, ok := data.GetOk("authentication_flow_binding_overrides"); ok {
 		authenticationFlowBindingOverridesData := v.(*schema.Set).List()[0]
 		authenticationFlowBindingOverrides := authenticationFlowBindingOverridesData.(map[string]interface{})
+
+		browserId := authenticationFlowBindingOverrides["browser_id"].(string)
+		browserAlias := authenticationFlowBindingOverrides["browser_alias"].(string)
+		directGrantId := authenticationFlowBindingOverrides["direct_grant_id"].(string)
+		directGrantAlias := authenticationFlowBindingOverrides["direct_grant_alias"].(string)
+
+		realmId := data.Get("realm_id").(string)
+
+		if browserAlias != "" {
+			flow, err := keycloakClient.GetAuthenticationFlowFromAlias(ctx, realmId, browserAlias)
+			if err != nil {
+				return nil, fmt.Errorf("error looking up browser authentication flow by alias %q: %w", browserAlias, err)
+			}
+			browserId = flow.Id
+		}
+
+		if directGrantAlias != "" {
+			flow, err := keycloakClient.GetAuthenticationFlowFromAlias(ctx, realmId, directGrantAlias)
+			if err != nil {
+				return nil, fmt.Errorf("error looking up direct grant authentication flow by alias %q: %w", directGrantAlias, err)
+			}
+			directGrantId = flow.Id
+		}
+
 		openidClient.AuthenticationFlowBindingOverrides = keycloak.OpenidAuthenticationFlowBindingOverrides{
-			BrowserId:     authenticationFlowBindingOverrides["browser_id"].(string),
-			DirectGrantId: authenticationFlowBindingOverrides["direct_grant_id"].(string),
+			BrowserId:     browserId,
+			DirectGrantId: directGrantId,
 		}
 	}
 
@@ -681,13 +718,11 @@ func setOpenidClientData(ctx context.Context, keycloakClient *keycloak.KeycloakC
 		data.Set("access_type", "CONFIDENTIAL")
 	}
 
-	if (keycloak.OpenidAuthenticationFlowBindingOverrides{}) == client.AuthenticationFlowBindingOverrides {
-		data.Set("authentication_flow_binding_overrides", nil)
-	} else {
-		authenticationFlowBindingOverridesSettings := make(map[string]interface{})
-		authenticationFlowBindingOverridesSettings["browser_id"] = client.AuthenticationFlowBindingOverrides.BrowserId
-		authenticationFlowBindingOverridesSettings["direct_grant_id"] = client.AuthenticationFlowBindingOverrides.DirectGrantId
-		data.Set("authentication_flow_binding_overrides", []interface{}{authenticationFlowBindingOverridesSettings})
+	if err := setAuthenticationFlowBindingOverridesState(ctx, keycloakClient, client.RealmId, data, authenticationFlowBindingOverridesFromAPI{
+		BrowserId:     client.AuthenticationFlowBindingOverrides.BrowserId,
+		DirectGrantId: client.AuthenticationFlowBindingOverrides.DirectGrantId,
+	}); err != nil {
+		return err
 	}
 
 	return nil
@@ -696,7 +731,7 @@ func setOpenidClientData(ctx context.Context, keycloakClient *keycloak.KeycloakC
 func resourceKeycloakOpenidClientCreate(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	keycloakClient := meta.(*keycloak.KeycloakClient)
 
-	client, err := getOpenidClientFromData(data)
+	client, err := getOpenidClientFromData(ctx, keycloakClient, data)
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -761,7 +796,7 @@ func resourceKeycloakOpenidClientRead(ctx context.Context, data *schema.Resource
 func resourceKeycloakOpenidClientUpdate(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	keycloakClient := meta.(*keycloak.KeycloakClient)
 
-	client, err := getOpenidClientFromData(data)
+	client, err := getOpenidClientFromData(ctx, keycloakClient, data)
 	if err != nil {
 		return diag.FromErr(err)
 	}
