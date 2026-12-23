@@ -20,6 +20,7 @@ func resourceKeycloakOrganization() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceKeycloakOrganizationImport,
 		},
+		CustomizeDiff: customizeDiffEmptyAttributes,
 		Schema: map[string]*schema.Schema{
 			"name": {
 				Type:        schema.TypeString,
@@ -108,13 +109,7 @@ func getOrganizationFromData(data *schema.ResourceData) (*keycloak.Organization,
 
 	organization.Domains = domains
 
-	attributes := map[string][]string{}
-	if v, ok := data.GetOk("attributes"); ok {
-		for key, value := range v.(map[string]interface{}) {
-			attributes[key] = strings.Split(value.(string), MULTIVALUE_ATTRIBUTE_SEPARATOR)
-		}
-	}
-	organization.Attributes = attributes
+	organization.Attributes = computedAttributesFromData(data)
 
 	return organization, nil
 }

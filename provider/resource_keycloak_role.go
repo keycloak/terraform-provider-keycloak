@@ -22,6 +22,7 @@ func resourceKeycloakRole() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceKeycloakRoleImport,
 		},
+		CustomizeDiff: customizeDiffEmptyAttributes,
 		Schema: map[string]*schema.Schema{
 			"realm_id": {
 				Type:     schema.TypeString,
@@ -68,20 +69,13 @@ func resourceKeycloakRole() *schema.Resource {
 }
 
 func mapFromDataToRole(data *schema.ResourceData) *keycloak.Role {
-	attributes := map[string][]string{}
-	if v, ok := data.GetOk("attributes"); ok {
-		for key, value := range v.(map[string]interface{}) {
-			attributes[key] = strings.Split(value.(string), MULTIVALUE_ATTRIBUTE_SEPARATOR)
-		}
-	}
-
 	role := &keycloak.Role{
 		Id:          data.Id(),
 		RealmId:     data.Get("realm_id").(string),
 		ClientId:    data.Get("client_id").(string),
 		Name:        data.Get("name").(string),
 		Description: data.Get("description").(string),
-		Attributes:  attributes,
+		Attributes:  computedAttributesFromData(data),
 	}
 
 	return role
