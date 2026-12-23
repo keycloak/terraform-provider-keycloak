@@ -21,11 +21,12 @@ func testAccRefreshClientToken(*terraform.State) error {
 	return keycloakClient.Refresh(testCtx)
 }
 
+// Most tests in this file are not parallel: after a rename, or when it only knows the internal id, the provider lists
+// all realms to find the right one. Keycloak answers 400 if another test deletes a realm at that moment.
+
 // Walks through the migration path: a group that identifies its realm by name is switched to
 // realm_internal_id, after which the realm is renamed. The group must be neither replaced nor drift.
 func TestAccKeycloakRealm_renameWithRealmInternalIdChildren(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -124,8 +125,6 @@ resource "keycloak_group" "group" {
 // (whose parentId is the realm's internal id), realm roles (containerId) and resources with
 // an id that contains the realm name.
 func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -333,8 +332,6 @@ resource "keycloak_authentication_execution_config" "config" {
 // Upgrading from a provider version without realm_internal_id: nothing may change in the plan, switching
 // to realm_internal_id must not replace anything, and the realm can be renamed afterwards.
 func TestAccKeycloakRealm_renameAfterUpgrade(t *testing.T) {
-	t.Parallel()
-
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
 
@@ -402,7 +399,6 @@ func TestAccKeycloakRealm_renameAfterUpgrade(t *testing.T) {
 func TestAccKeycloakRealm_renameWithAdminPermissions(t *testing.T) {
 	skipIfVersionIsLessThan(testCtx, t, keycloakClient, keycloak.Version_26_2)
 	skipIfFGAPv2NotEnabled(testCtx, t, keycloakClient)
-	t.Parallel()
 
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
@@ -501,7 +497,6 @@ resource "keycloak_role_admin_permissions" "role" {
 func TestAccKeycloakRealm_renameWithOrganizationAdminPermissions(t *testing.T) {
 	skipIfVersionIsLessThan(testCtx, t, keycloakClient, keycloak.Version_26_7)
 	skipIfFGAPv2NotEnabled(testCtx, t, keycloakClient)
-	t.Parallel()
 
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	renamedRealmName := acctest.RandomWithPrefix("tf-acc-renamed")
@@ -639,8 +634,6 @@ func TestAccKeycloakRealm_uuidOfRealmCreatedOutsideTerraform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	t.Parallel()
 
 	resource.Test(t, resource.TestCase{
 		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
