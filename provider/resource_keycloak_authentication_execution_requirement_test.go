@@ -322,6 +322,7 @@ resource "keycloak_authentication_execution" "first" {
 	parent_flow_alias = keycloak_authentication_flow.flow.alias
 	authenticator     = "auth-cookie"
 	requirement       = "ALTERNATIVE"
+	priority          = 10
 }
 
 resource "keycloak_authentication_execution" "second" {
@@ -329,6 +330,7 @@ resource "keycloak_authentication_execution" "second" {
 	parent_flow_alias = keycloak_authentication_flow.flow.alias
 	authenticator     = "auth-cookie"
 	requirement       = "DISABLED"
+	priority          = 20
 
 	depends_on = [keycloak_authentication_execution.first]
 }
