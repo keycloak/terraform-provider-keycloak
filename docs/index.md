@@ -29,6 +29,7 @@ like to manage your entire Keycloak instance, or in any other realm if you only 
     1. Set `Direct Access Grants Enabled` to `OFF`
     1. Set `Service Accounts Enabled` to `ON`.
 1. Grant required roles for managing Keycloak via the `Service Account Roles` tab in the client you created in step 1, see [Assigning Roles](#assigning-roles) section below.
+1. On Keycloak versions that enforce the Admin REST API audience check (including 26.8.2), assign the built-in `kc-admin-api` client scope to the client as a **Default** scope. This ensures that client-credentials access tokens include the Admin REST API audience and scope; an optional scope must be explicitly requested. See [Accessing the Admin REST API with your own clients](https://www.keycloak.org/docs/latest/server_admin/#_admin_api_audience) in the Keycloak documentation.
 
 Out of the many [authentication methods](https://openid.net/specs/openid-connect-core-1_0.html#ClientAuthentication) of the client credentials grant type, this Terraform provider supports the authentication using the `client secret` or the `private key signed JWT`.
 
