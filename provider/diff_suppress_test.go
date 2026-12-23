@@ -1,8 +1,13 @@
 package provider
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 func TestSuppressDiffForMultivalueAttributeOrder(t *testing.T) {
@@ -12,6 +17,7 @@ func TestSuppressDiffForMultivalueAttributeOrder(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		key      string // "attributes.some_attribute" if empty
 		old      string
 		new      string
 		expected bool
@@ -89,17 +95,19 @@ func TestSuppressDiffForMultivalueAttributeOrder(t *testing.T) {
 			expected: true,
 		},
 		// the DiffSuppressFunc of a TypeMap is also handed the flatmap element count
-		// key ("attributes.%"), which must keep its diff whenever the count changes
-		{
-			name:     "element count unchanged",
-			old:      "3",
-			new:      "3",
-			expected: true,
-		},
+		// key ("attributes.%"), which must always keep its diff
 		{
 			name:     "element count changed",
+			key:      "attributes.%",
 			old:      "2",
 			new:      "3",
+			expected: false,
+		},
+		{
+			name:     "element count of a map with a value known only after the apply",
+			key:      "attributes.%",
+			old:      "",
+			new:      "",
 			expected: false,
 		},
 	}
@@ -108,8 +116,13 @@ func TestSuppressDiffForMultivalueAttributeOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			if actual := suppress("attributes.some_attribute", test.old, test.new, nil); actual != test.expected {
-				t.Errorf("expected suppression of %q -> %q to be %t, but was %t", test.old, test.new, test.expected, actual)
+			key := test.key
+			if key == "" {
+				key = "attributes.some_attribute"
+			}
+
+			if actual := suppress(key, test.old, test.new, nil); actual != test.expected {
+				t.Errorf("expected suppression of %s %q -> %q to be %t, but was %t", key, test.old, test.new, test.expected, actual)
 			}
 		})
 	}
@@ -118,3 +131,43 @@ func TestSuppressDiffForMultivalueAttributeOrder(t *testing.T) {
 func joinAttributeValues(values ...string) string {
 	return strings.Join(values, MULTIVALUE_ATTRIBUTE_SEPARATOR)
 }
+
+// runTestAttributeKnownAfterApply creates a resource with testAttributesKnownAfterApply, and then changes the late value.
+func runTestAttributeKnownAfterApply(t *testing.T, resourceName, config string, checkDestroy resource.TestCheckFunc) {
+	step := func(trigger string, action plancheck.ResourceActionType) resource.TestStep {
+		return resource.TestStep{
+			Config: config + fmt.Sprintf(`
+resource "terraform_data" "late" {
+	triggers_replace = "%s"
+}
+`, trigger),
+			ConfigPlanChecks: resource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(resourceName, action),
+					plancheck.ExpectUnknownValue(resourceName, tfjsonpath.New("attributes")),
+				},
+			},
+			Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttrPair(resourceName, "attributes.late", "terraform_data.late", "id"),
+				resource.TestCheckResourceAttr(resourceName, "attributes.known", "value"),
+			),
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             checkDestroy,
+		Steps: []resource.TestStep{
+			step("one", plancheck.ResourceActionCreate),
+			step("two", plancheck.ResourceActionUpdate),
+		},
+	})
+}
+
+const testAttributesKnownAfterApply = `
+	attributes = {
+		late  = terraform_data.late.id
+		known = "value"
+	}
+`

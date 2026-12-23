@@ -565,6 +565,12 @@ func TestAccKeycloakUser_multiValuedAttributeNoDrift(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakUser_attributeKnownAfterApply(t *testing.T) {
+	config := testKeycloakUser_attributeKnownAfterApply(acctest.RandomWithPrefix("tf-acc"))
+
+	runTestAttributeKnownAfterApply(t, "keycloak_user.user", config, testAccCheckKeycloakUserDestroy())
+}
+
 func testAccCheckKeycloakUserNotDestroyed() resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
@@ -807,6 +813,24 @@ resource "keycloak_user" "user" {
     %s
 }
 	`, testAccRealm.Realm, userProfile, username, attributeName, attributeValue, dependsOn)
+}
+
+func testKeycloakUser_attributeKnownAfterApply(username string) string {
+	userProfile, dependsOn := userProfile("data.keycloak_realm.realm.id")
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+%s
+
+resource "keycloak_user" "user" {
+	realm_id = data.keycloak_realm.realm.id
+	username = "%s"
+	%s
+	%s
+}
+	`, testAccRealm.Realm, userProfile, username, testAttributesKnownAfterApply, dependsOn)
 }
 
 func testKeycloakUser_initialPassword(username string, password string, clientId string) string {
