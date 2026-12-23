@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log"
 	"os"
@@ -55,11 +56,19 @@ func protoV5ProviderFactories(provider *schema.Provider) map[string]func() (tfpr
 }
 
 func TestMain(m *testing.M) {
+	// Shard discovery only lists tests and needs no realm fixtures.
+	flag.Parse()
+	if flag.Lookup("test.list").Value.String() != "" {
+		os.Exit(m.Run())
+	}
+
 	testAccRealm = createTestRealm(testCtx)
 	testAccRealmTwo = createTestRealm(testCtx)
 	testAccRealmUserFederation = createTestRealm(testCtx)
 	testAccRealmFGAPv2 = createFGAPv2TestRealm(testCtx)
 	testAccRealmKeystore = createRealmWithId(testCtx, "tf-acc-keystore", acctest.RandomWithPrefix("tf-acc-ks"))
+
+	initializeFGAPv1(testCtx, testAccRealm.Realm)
 
 	code := m.Run()
 
@@ -125,6 +134,33 @@ func createRealmWithId(testCtx context.Context, name, id string) *keycloak.Realm
 	}
 
 	return r
+}
+
+// Parallel FGAP v1 tests can race when Keycloak lazily creates the shared
+// realm-management resource server and its token-exchange scope. Toggling
+// permissions on the built-in account client creates both and removes the
+// client-specific permissions before the tests start.
+func initializeFGAPv1(ctx context.Context, realm string) {
+	info, err := keycloakClient.GetServerInfo(ctx)
+	if err != nil {
+		log.Fatalf("Unable to check FGAP v1 support: %s", err)
+	}
+	for _, feature := range info.Features {
+		if feature.Name != "ADMIN_FINE_GRAINED_AUTHZ" || !feature.Enabled {
+			continue
+		}
+		client, err := keycloakClient.GetOpenidClientByClientIdSkipSecret(ctx, realm, "account")
+		if err != nil {
+			log.Fatalf("Unable to find the account client in realm %s: %s", realm, err)
+		}
+		if err := keycloakClient.EnableOpenidClientPermissions(ctx, realm, client.Id); err != nil {
+			log.Fatalf("Unable to initialize FGAP v1 in realm %s: %s", realm, err)
+		}
+		if err := keycloakClient.DisableOpenidClientPermissions(ctx, realm, client.Id); err != nil {
+			log.Fatalf("Unable to reset account client permissions in realm %s: %s", realm, err)
+		}
+		return
+	}
 }
 
 func createFGAPv2TestRealm(testCtx context.Context) *keycloak.Realm {

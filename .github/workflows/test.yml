@@ -38,6 +38,7 @@ jobs:
       code-files-changed: steps.files.outputs.any_changed
 
   acceptance:
+    name: acceptance (${{ matrix.config.keycloak-version }}, ${{ matrix.config.fgap-version || 'default' }}, shard ${{ matrix.shard }})
     # this conditional is more verbose than I'd like it to be
     # https://github.com/actions/runner/issues/491
     if: |
@@ -51,7 +52,8 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       matrix:
-        include:
+        shard: [1, 2, 3]
+        config:
           # Newer versions: run once with v2 (the default) and once with v1 explicitly enabled
           - keycloak-version: '26.8.4'
           - keycloak-version: '26.8.4'
@@ -76,7 +78,7 @@ jobs:
           - keycloak-version: '26.0.8'
       fail-fast: false
     concurrency:
-      group: ${{ github.head_ref || github.run_id }}-${{ matrix.keycloak-version }}-${{ matrix.fgap-version || 'default' }}
+      group: ${{ github.head_ref || github.run_id }}-${{ matrix.config.keycloak-version }}-${{ matrix.config.fgap-version || 'default' }}-${{ matrix.shard }}
       cancel-in-progress: true
     # Keycloak runs on PostgreSQL, as in docker-compose.yml and in production.
     # On the in-memory H2 database (dev-mem) the parallel tests deadlocked on
@@ -121,7 +123,7 @@ jobs:
         id: keycloak-version
         shell: bash
         env:
-          KEYCLOAK_VERSION: ${{ matrix.keycloak-version }}
+          KEYCLOAK_VERSION: ${{ matrix.config.keycloak-version }}
         run: |
           keycloak_version="${KEYCLOAK_VERSION%%-*}"
           echo "result=$keycloak_version" >> "$GITHUB_OUTPUT"
@@ -134,7 +136,7 @@ jobs:
       - name: Start Keycloak Container
         env:
           KC_26_2_OR_LATER: ${{ steps.keycloak-version.outputs.kc_26_2_or_later }}
-          FGAP_VERSION: ${{ matrix.fgap-version }}
+          FGAP_VERSION: ${{ matrix.config.fgap-version }}
         run: |
           EXTRA_FEATURES=""
           EXTRA_HTTP_CLIENT_AUTH=""
@@ -179,7 +181,7 @@ jobs:
           -v $PWD/provider/testdata:/opt/keycloak/testdata:z \
           $MOUNT_FEDERATION_EXAMPLE_VOLUME \
           $MOUNT_AUTHZ_POLICY_EXAMPLE_VOLUME \
-          quay.io/keycloak/keycloak:${{ matrix.keycloak-version }} --verbose start-dev
+          quay.io/keycloak/keycloak:${{ matrix.config.keycloak-version }} --verbose start-dev
 
       - name: Copy keystore file to data folder
         run: docker exec keycloak cp -a /opt/keycloak/testdata/tf-acc-keystore /opt/keycloak/data/
@@ -191,8 +193,34 @@ jobs:
         run: |
           terraform version
           go mod download
-          make testacc
+          # Use Go's test inventory so subtests stay with their parent.
+          TF_ACC=1 go test -list . ./provider > "$RUNNER_TEMP/provider-tests"
+          TEST_PATTERN=$(python3 - "$RUNNER_TEMP/provider-tests" <<'PY'
+          import os
+          import re
+          import sys
+
+          def shard(name):
+              # FNV-1a keeps assignments stable when tests are added.
+              h = 2166136261
+              for byte in name.encode():
+                  h = ((h ^ byte) * 16777619) & 0xffffffff
+              return h % 3 + 1
+
+          index = int(os.environ["SHARD"])
+          with open(sys.argv[1]) as inventory:
+              names = [line.strip() for line in inventory if re.fullmatch(r"(Test|Example|Fuzz)\w*", line.strip())]
+          selected = [name for name in names if shard(name) == index]
+          if not selected:
+              sys.exit("No provider tests selected")
+          print(f"Shard {index} selected {len(selected)} of {len(names)} tests", file=sys.stderr)
+          print("^(" + "|".join(selected) + ")$")
+          PY
+          )
+          export TEST_PATTERN
+          make testacc TESTARGS='-run "$$TEST_PATTERN"'
         env:
+          SHARD: ${{ matrix.shard }}
           KEYCLOAK_CLIENT_ID: terraform
           KEYCLOAK_CLIENT_SECRET: 884e0f95-0f42-4a63-9b1f-94274655669e
           KEYCLOAK_CLIENT_TIMEOUT: 120
@@ -205,7 +233,7 @@ jobs:
         timeout-minutes: 60
 # Only run mtls test for the later versions
       - name: Test (auth with mtls client certificate)
-        if: steps.keycloak-version.outputs.kc_26_2_or_later == 'true'
+        if: matrix.shard == 1 && steps.keycloak-version.outputs.kc_26_2_or_later == 'true'
         run: |
           terraform version
           go mod download
@@ -227,7 +255,7 @@ jobs:
         timeout-minutes: 60
 
       - name: Test (auth with provided access token)
-        if: steps.keycloak-version.outputs.kc_26_2_or_later == 'true'
+        if: matrix.shard == 1 && steps.keycloak-version.outputs.kc_26_2_or_later == 'true'
         run: |
           terraform version
           go mod download
