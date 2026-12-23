@@ -383,6 +383,19 @@ func TestAccKeycloakRealmUserProfile_attributePermissions(t *testing.T) {
 		},
 	}
 
+	emptyPermissions := &keycloak.RealmUserProfile{
+		Attributes: []*keycloak.RealmUserProfileAttribute{
+			{Name: "username"}, {Name: "email"}, // Version >=23 needs these
+			{
+				Name: "attribute",
+				Permissions: &keycloak.RealmUserProfilePermissions{
+					Edit: []string{},
+					View: []string{},
+				},
+			},
+		},
+	}
+
 	withRightPermissions := &keycloak.RealmUserProfile{
 		Attributes: []*keycloak.RealmUserProfileAttribute{
 			{Name: "username"}, {Name: "email"}, // Version >=23 needs these
@@ -401,6 +414,12 @@ func TestAccKeycloakRealmUserProfile_attributePermissions(t *testing.T) {
 		PreCheck:                 func() { testAccPreCheck(t) },
 		CheckDestroy:             testAccCheckKeycloakRealmUserProfileDestroy(),
 		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealmUserProfile_attributePermissionsEmpty(realmName),
+				Check: testAccCheckKeycloakRealmUserProfileStateEqual(
+					"keycloak_realm_user_profile.realm_user_profile", emptyPermissions,
+				),
+			},
 			{
 				Config: testKeycloakRealmUserProfile_template(realmName, withoutPermissions),
 				Check: testAccCheckKeycloakRealmUserProfileStateEqual(
@@ -429,6 +448,12 @@ func TestAccKeycloakRealmUserProfile_attributePermissions(t *testing.T) {
 				Config: testKeycloakRealmUserProfile_template(realmName, withoutPermissions),
 				Check: testAccCheckKeycloakRealmUserProfileStateEqual(
 					"keycloak_realm_user_profile.realm_user_profile", withoutPermissions,
+				),
+			},
+			{
+				Config: testKeycloakRealmUserProfile_attributePermissionsEmpty(realmName),
+				Check: testAccCheckKeycloakRealmUserProfileStateEqual(
+					"keycloak_realm_user_profile.realm_user_profile", emptyPermissions,
 				),
 			},
 		},
@@ -537,6 +562,37 @@ resource "keycloak_realm_user_profile" "realm_user_profile" {
 	attribute {
 		name = "email"
     }
+}
+`, realm)
+}
+
+func testKeycloakRealmUserProfile_attributePermissionsEmpty(realm string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm = "%s"
+
+	attributes = {
+		userProfileEnabled = true
+	}
+}
+
+resource "keycloak_realm_user_profile" "realm_user_profile" {
+	realm_id = keycloak_realm.realm.id
+
+	attribute {
+		name = "username"
+	}
+	attribute {
+		name = "email"
+	}
+	attribute {
+		name = "attribute"
+
+		permissions {
+			view = []
+			edit = []
+		}
+	}
 }
 `, realm)
 }

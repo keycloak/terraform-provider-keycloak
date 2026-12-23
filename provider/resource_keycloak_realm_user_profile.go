@@ -176,7 +176,8 @@ func getRealmUserProfileAttributeFromData(m map[string]interface{}) *keycloak.Re
 			View: make([]string, 0),
 		}
 
-		permissionsConfig := v.([]interface{})[0].(map[string]interface{})
+		// a new block with two empty lists arrives as nil
+		permissionsConfig, _ := v.([]interface{})[0].(map[string]interface{})
 
 		if v, ok := permissionsConfig["view"]; ok {
 			permView := make([]string, 0)
