@@ -227,6 +227,28 @@ func TestAccKeycloakGroup_attributeKnownAfterApply(t *testing.T) {
 	runTestAttributeKnownAfterApply(t, "keycloak_group.group", config, testAccCheckKeycloakGroupDestroy())
 }
 
+func TestAccKeycloakGroup_attributeWithEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	runTestAttributeWithEmptyValue(t, testAttributeWithEmptyValue{
+		resourceName: "keycloak_group.group",
+		config: func(attributeName, attributeValue string) string {
+			return testKeycloakGroup_basic(name, attributeName, attributeValue)
+		},
+		getAttributes: func(state *terraform.State) (map[string][]string, error) {
+			group, err := getGroupFromState(state, "keycloak_group.group")
+			if err != nil {
+				return nil, err
+			}
+			return group.Attributes, nil
+		},
+		created:      map[string][]string{"empty": {""}},
+		checkDestroy: testAccCheckKeycloakGroupDestroy(),
+	})
+}
+
 func TestAccKeycloakGroup_updateGroupName(t *testing.T) {
 	t.Parallel()
 

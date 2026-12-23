@@ -66,8 +66,8 @@ func resourceKeycloakUser() *schema.Resource {
 			"attributes": {
 				Type:     schema.TypeMap,
 				Optional: true,
-				// ignore ordering of multi-valued attributes
-				DiffSuppressFunc: suppressDiffForMultivalueAttributeOrder(),
+				// ignore ordering of multi-valued attributes, and attributes with an empty value
+				DiffSuppressFunc: suppressDiffForUserAttributes(),
 			},
 			"required_actions": {
 				Type:     schema.TypeSet,
@@ -216,6 +216,19 @@ func getInitialPasswordFromData(data *schema.ResourceData) (*userInitialPassword
 	initialPassword.value = valueWriteOnly.AsString()
 
 	return initialPassword, nil
+}
+
+// suppressDiffForUserAttributes returns a DiffSuppressFunc that ignores the order of attribute values, and attributes that are
+// added with an empty value. Keycloak doesn't store those for users, so they would be a change in every plan.
+func suppressDiffForUserAttributes() schema.SchemaDiffSuppressFunc {
+	suppressOrder := suppressDiffForMultivalueAttributeOrder()
+
+	return func(k, old, new string, d *schema.ResourceData) bool {
+		if old == "" && new == "" && k != "attributes.%" {
+			return true
+		}
+		return suppressOrder(k, old, new, d)
+	}
 }
 
 func mapFromDataToUser(data *schema.ResourceData) *keycloak.User {

@@ -135,6 +135,12 @@ func suppressDiffForMultivalueAttributeOrder() schema.SchemaDiffSuppressFunc {
 			return false
 		}
 
+		// The SDK passes an empty string for a missing attribute, and doesn't ask about a value that stays the same. So if both
+		// are empty, an attribute with an empty value is added or removed.
+		if old == "" && new == "" {
+			return false
+		}
+
 		oldParts := strings.Split(old, MULTIVALUE_ATTRIBUTE_SEPARATOR)
 		newParts := strings.Split(new, MULTIVALUE_ATTRIBUTE_SEPARATOR)
 		slices.Sort(oldParts)

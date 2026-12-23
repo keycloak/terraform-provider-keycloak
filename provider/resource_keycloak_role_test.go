@@ -368,6 +368,28 @@ func TestAccKeycloakRole_attributeKnownAfterApply(t *testing.T) {
 	runTestAttributeKnownAfterApply(t, "keycloak_role.role", config, testAccCheckKeycloakRoleDestroy())
 }
 
+func TestAccKeycloakRole_attributeWithEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	runTestAttributeWithEmptyValue(t, testAttributeWithEmptyValue{
+		resourceName: "keycloak_role.role",
+		config: func(attributeName, attributeValue string) string {
+			return testKeycloakRole_basicWithAttributes(name, attributeName, attributeValue)
+		},
+		getAttributes: func(state *terraform.State) (map[string][]string, error) {
+			role, err := getRoleFromState(state, "keycloak_role.role")
+			if err != nil {
+				return nil, err
+			}
+			return role.Attributes, nil
+		},
+		created:      map[string][]string{"empty": {""}},
+		checkDestroy: testAccCheckKeycloakRoleDestroy(),
+	})
+}
+
 func TestAccKeycloakRole_importWithAttributes(t *testing.T) {
 	t.Parallel()
 	roleName := acctest.RandomWithPrefix("tf-acc")

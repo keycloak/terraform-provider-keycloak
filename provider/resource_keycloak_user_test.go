@@ -571,6 +571,27 @@ func TestAccKeycloakUser_attributeKnownAfterApply(t *testing.T) {
 	runTestAttributeKnownAfterApply(t, "keycloak_user.user", config, testAccCheckKeycloakUserDestroy())
 }
 
+// Keycloak doesn't store empty values for users, so they must not be a change in every plan.
+func TestAccKeycloakUser_attributeWithEmptyValue(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	runTestAttributeWithEmptyValue(t, testAttributeWithEmptyValue{
+		resourceName: "keycloak_user.user",
+		config: func(attributeName, attributeValue string) string {
+			return testKeycloakUser_basic(name, attributeName, attributeValue)
+		},
+		getAttributes: func(state *terraform.State) (map[string][]string, error) {
+			user, err := getUserFromState(state, "keycloak_user.user")
+			if err != nil {
+				return nil, err
+			}
+			return user.Attributes, nil
+		},
+		created:      nil,
+		checkDestroy: testAccCheckKeycloakUserDestroy(),
+	})
+}
+
 func testAccCheckKeycloakUserNotDestroyed() resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		for _, rs := range s.RootModule().Resources {
