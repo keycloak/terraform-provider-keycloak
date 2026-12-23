@@ -615,6 +615,21 @@ func (keycloakClient *KeycloakClient) get(ctx context.Context, path string, reso
 	return nil
 }
 
+// getOptional gets a resource that may be represented by an empty 204 response.
+func (keycloakClient *KeycloakClient) getOptional(ctx context.Context, path string, resource interface{}, params map[string]string) error {
+	body, err := keycloakClient.getRaw(ctx, path, params)
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(body, resource); err != nil {
+		return fmt.Errorf("error reading the response of GET %s: %w", path, err)
+	}
+	return nil
+}
+
 func (keycloakClient *KeycloakClient) getRaw(ctx context.Context, path string, params map[string]string) ([]byte, error) {
 	resourceUrl := keycloakClient.baseUrl + apiUrl + path
 

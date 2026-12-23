@@ -153,7 +153,7 @@ func (keycloakClient *KeycloakClient) NewOpenidClient(ctx context.Context, clien
 
 	if authorizationSettings := client.AuthorizationSettings; authorizationSettings != nil {
 		if !(*authorizationSettings).KeepDefaults {
-			resource, err := keycloakClient.GetOpenidClientAuthorizationResourceByName(ctx, client.RealmId, client.Id, "default")
+			resource, err := keycloakClient.GetOpenidClientAuthorizationResourceByName(ctx, client.RealmId, client.Id, "Default Resource")
 			if err != nil {
 				return err
 			}
