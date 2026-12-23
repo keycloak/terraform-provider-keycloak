@@ -1,25 +1,18 @@
 package provider
 
 import (
-	"os"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 )
 
+// Not parallel: the credentials are set for the whole process, and other tests start providers that read them.
 func TestAccKeycloakProvider_passwordGrant(t *testing.T) {
 	skipIfEnvNotSet(t, "KEYCLOAK_TEST_PASSWORD_GRANT")
 
-	t.Parallel()
-
-	os.Setenv("KEYCLOAK_USER", "keycloak")
-	os.Setenv("KEYCLOAK_PASSWORD", "password")
-
-	defer func() {
-		os.Unsetenv("KEYCLOAK_USER")
-		os.Unsetenv("KEYCLOAK_PASSWORD")
-	}()
+	t.Setenv("KEYCLOAK_USER", "keycloak")
+	t.Setenv("KEYCLOAK_PASSWORD", "password")
 
 	provider := KeycloakProvider(keycloakClient)
 
