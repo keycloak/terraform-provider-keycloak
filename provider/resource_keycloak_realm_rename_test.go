@@ -137,9 +137,21 @@ func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
 		"keycloak_authentication_flow.flow",
 		"keycloak_authentication_execution.execution",
 		"keycloak_authentication_execution_config.config",
+		"keycloak_authentication_execution_requirement.requirement",
 		"keycloak_oidc_identity_provider.oidc",
 		"keycloak_hardcoded_role_identity_provider_mapper.mapper",
 		"keycloak_organization.organization",
+	}
+
+	config := func(realm string) string {
+		return testKeycloakRealmRename_mixedChildren(realm) + `
+resource "keycloak_authentication_execution_requirement" "requirement" {
+	realm_internal_id = keycloak_realm.realm.internal_id
+	parent_flow_alias = "browser"
+	authenticator     = "auth-spnego"
+	requirement       = "ALTERNATIVE"
+}
+`
 	}
 
 	ids := map[string]string{}
@@ -164,12 +176,12 @@ func TestAccKeycloakRealm_renameWithMixedChildren(t *testing.T) {
 		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
 		Steps: []resource.TestStep{
 			{
-				Config: testKeycloakRealmRename_mixedChildren(realmName),
+				Config: config(realmName),
 				Check:  recordIds,
 			},
 			{
 				// data sources are read while planning, before the realm has been renamed
-				Config: testKeycloakRealmRename_mixedChildren(renamedRealmName) + `
+				Config: config(renamedRealmName) + `
 data "keycloak_group" "group" {
 	realm_internal_id = keycloak_realm.realm.internal_id
 	name       = "group"
@@ -203,7 +215,7 @@ data "keycloak_group" "group" {
 			},
 			{
 				// a follow-up change must still work on the renamed realm
-				Config: testKeycloakRealmRename_mixedChildren(renamedRealmName) + `
+				Config: config(renamedRealmName) + `
 data "keycloak_group" "group" {
 	realm_internal_id = keycloak_realm.realm.internal_id
 	name       = "group"
