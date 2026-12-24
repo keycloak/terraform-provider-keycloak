@@ -991,6 +991,324 @@ func TestAccKeycloakRealm_customAttribute(t *testing.T) {
 	})
 }
 
+// Keycloak removes every realm attribute that is missing from an update, see
+// https://github.com/keycloak/terraform-provider-keycloak/issues/1031
+func TestAccKeycloakRealm_attributesKeepUnmanaged(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	renamedRealmName := realmName + "-renamed"
+	resourceName := "keycloak_realm.realm"
+	frontendUrl := "https://" + realmName + ".example.com"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealm_withManagedAttribute(realmName, "before", "a"),
+				Check:  testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "a"),
+			},
+			{
+				// set attributes outside of Terraform
+				PreConfig: func() {
+					testAccChangeKeycloakRealmAttributes(t, realmName, func(attributes map[string]interface{}) {
+						attributes["unmanaged"] = "x"
+						attributes["frontendUrl"] = frontendUrl
+					})
+				},
+				Config: testKeycloakRealm_withManagedAttribute(realmName, "after", "b"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmDisplayName(resourceName, "after"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "b"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "frontendUrl", frontendUrl),
+				),
+			},
+			{
+				// removing an attribute from the configuration still removes it from the realm
+				Config: testKeycloakRealm_basic(realmName, "removed", "removed"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmDisplayName(resourceName, "removed"),
+					testAccCheckKeycloakRealmAttributeAbsent(resourceName, "managed"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "frontendUrl", frontendUrl),
+				),
+			},
+			{
+				// renaming the realm in the same apply keeps the attributes as well
+				Config: testKeycloakRealm_withManagedAttribute(renamedRealmName, "renamed", "c"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "realm", renamedRealmName),
+					testAccCheckKeycloakRealmDisplayName(resourceName, "renamed"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "c"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "frontendUrl", frontendUrl),
+				),
+			},
+		},
+	})
+}
+
+// An update that changes no attribute keeps the attributes that are set outside of Terraform, with and
+// without the attributes argument.
+func TestAccKeycloakRealm_attributesKeepUnmanagedOnOtherChanges(t *testing.T) {
+	t.Parallel()
+
+	resourceName := "keycloak_realm.realm"
+
+	for name, config := range map[string]func(realmName, displayName string) string{
+		"without attributes": func(realmName, displayName string) string {
+			return testKeycloakRealm_basic(realmName, displayName, displayName)
+		},
+		"with unchanged attributes": func(realmName, displayName string) string {
+			return testKeycloakRealm_withManagedAttribute(realmName, displayName, "a")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			realmName := acctest.RandomWithPrefix("tf-acc")
+
+			resource.Test(t, resource.TestCase{
+				ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+				PreCheck:                 func() { testAccPreCheck(t) },
+				CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+				Steps: []resource.TestStep{
+					{
+						Config: config(realmName, "before"),
+					},
+					{
+						PreConfig: func() {
+							testAccChangeKeycloakRealmAttributes(t, realmName, func(attributes map[string]interface{}) {
+								attributes["unmanaged"] = "x"
+							})
+						},
+						Config: config(realmName, "after"),
+						Check: resource.ComposeTestCheckFunc(
+							testAccCheckKeycloakRealmDisplayName(resourceName, "after"),
+							testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+						),
+					},
+					{
+						Config:   config(realmName, "after"),
+						PlanOnly: true,
+					},
+				},
+			})
+		})
+	}
+}
+
+// A configured attribute that is changed or removed outside of Terraform is set again by the next apply.
+func TestAccKeycloakRealm_attributesRestoreManaged(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_realm.realm"
+	config := testKeycloakRealm_withManagedAttribute(realmName, "restore", "a")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check:  testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "a"),
+			},
+			{
+				PreConfig: func() {
+					testAccChangeKeycloakRealmAttributes(t, realmName, func(attributes map[string]interface{}) {
+						attributes["managed"] = "changed"
+						attributes["unmanaged"] = "x"
+					})
+				},
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "a"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+				),
+			},
+			{
+				PreConfig: func() {
+					testAccChangeKeycloakRealmAttributes(t, realmName, func(attributes map[string]interface{}) {
+						delete(attributes, "managed")
+					})
+				},
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "a"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+				),
+			},
+		},
+	})
+}
+
+// A realm that is imported keeps the attributes it already has.
+func TestAccKeycloakRealm_attributesKeepUnmanagedAfterImport(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_realm.realm"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: func() {
+					realm := &keycloak.Realm{
+						Realm:      realmName,
+						Enabled:    true,
+						Attributes: map[string]interface{}{"unmanaged": "x"},
+					}
+					if err := keycloakClient.NewRealm(testCtx, realm); err != nil {
+						t.Fatal(err)
+					}
+				},
+				Config:             testKeycloakRealm_basic(realmName, "before", "before"),
+				ResourceName:       resourceName,
+				ImportState:        true,
+				ImportStateId:      realmName,
+				ImportStatePersist: true,
+			},
+			{
+				Config: testKeycloakRealm_basic(realmName, "after", "after"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmDisplayName(resourceName, "after"),
+					testAccCheckKeycloakRealmCustomAttribute(resourceName, "unmanaged", "x"),
+				),
+			},
+		},
+	})
+}
+
+// An attribute that is removed from the configuration is also removed when the apply that was to
+// remove it failed: the state then still has the attribute, so the next apply does not take it for one
+// that is set outside of Terraform.
+func TestAccKeycloakRealm_attributesRemovedAfterFailedApply(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_realm.realm"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealm_withManagedAttribute(realmName, "before", "a"),
+				Check:  testAccCheckKeycloakRealmCustomAttribute(resourceName, "managed", "a"),
+			},
+			{
+				Config:      testKeycloakRealm_withLoginTheme(realmName, "failed", "does-not-exist"),
+				ExpectError: regexp.MustCompile("does not exist on the server"),
+			},
+			{
+				Config: testKeycloakRealm_basic(realmName, "after", "after"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmDisplayName(resourceName, "after"),
+					testAccCheckKeycloakRealmAttributeAbsent(resourceName, "managed"),
+				),
+			},
+		},
+	})
+}
+
+// Keycloak keeps the client session timeouts as attributes of the realm. They belong to their own
+// arguments and are not kept like an attribute that is set outside of Terraform: setting an argument
+// back to zero resets the timeout.
+func TestAccKeycloakRealm_attributesLeaveClientSessionTimeoutsToArguments(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_realm.realm"
+	checkTimeouts := func(idleTimeout, maxLifespan int) resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			realm, err := getRealmFromState(s, resourceName)
+			if err != nil {
+				return err
+			}
+
+			if realm.ClientSessionIdleTimeout != idleTimeout || realm.ClientSessionMaxLifespan != maxLifespan {
+				return fmt.Errorf("expected realm %s to have the client session timeouts %d and %d, but they are %d and %d", realm.Realm, idleTimeout, maxLifespan, realm.ClientSessionIdleTimeout, realm.ClientSessionMaxLifespan)
+			}
+
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealm_withClientSessionTimeouts(realmName, "7m0s", "10m0s"),
+				Check:  checkTimeouts(420, 600),
+			},
+			{
+				Config: testKeycloakRealm_withClientSessionTimeouts(realmName, "0s", "0s"),
+				Check:  checkTimeouts(0, 0),
+			},
+			{
+				Config:   testKeycloakRealm_withClientSessionTimeouts(realmName, "0s", "0s"),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// Keycloak resets the CIBA and PAR settings of a realm when an update has no attributes, see
+// https://github.com/keycloak/keycloak/issues/56546. Neither keycloak_realm nor
+// keycloak_authentication_bindings may therefore leave the attributes out of an update.
+func TestAccKeycloakRealm_attributesKeepCibaAndParSettings(t *testing.T) {
+	t.Parallel()
+
+	realmName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_realm.realm"
+	checkSettings := resource.ComposeTestCheckFunc(
+		testAccCheckKeycloakRealmCustomAttribute(resourceName, "cibaExpiresIn", "300"),
+		testAccCheckKeycloakRealmCustomAttribute(resourceName, "parRequestUriLifespan", "120"),
+	)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRealm_withAuthenticationBindings(realmName, "before", `"browser"`),
+			},
+			{
+				// only the realm changes
+				PreConfig: func() {
+					testAccChangeKeycloakRealmAttributes(t, realmName, func(attributes map[string]interface{}) {
+						attributes["cibaExpiresIn"] = "300"
+						attributes["parRequestUriLifespan"] = "120"
+					})
+				},
+				Config: testKeycloakRealm_withAuthenticationBindings(realmName, "after", `"browser"`),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakRealmDisplayName(resourceName, "after"),
+					checkSettings,
+				),
+			},
+			{
+				// only the flow bindings change
+				Config: testKeycloakRealm_withAuthenticationBindings(realmName, "after", "keycloak_authentication_flow.flow.alias"),
+				Check: resource.ComposeTestCheckFunc(
+					testAccCheckKeycloakAuthenticationBindingBrowserSet(realmName, "BrowserFlow", "browserCopyFlow"),
+					checkSettings,
+				),
+			},
+		},
+	})
+}
+
 func TestAccKeycloakRealm_passwordPolicyInvalid(t *testing.T) {
 	realmName := acctest.RandomWithPrefix("tf-acc")
 	realmDisplayName := acctest.RandomWithPrefix("tf-acc")
@@ -1889,6 +2207,41 @@ func testAccCheckKeycloakRealmCustomAttribute(resourceName, key, value string) r
 	}
 }
 
+// testAccChangeKeycloakRealmAttributes changes the attributes of a realm outside of Terraform, the way an
+// extension, a script or the admin console does.
+func testAccChangeKeycloakRealmAttributes(t *testing.T, realmName string, change func(attributes map[string]interface{})) {
+	t.Helper()
+
+	realm, err := keycloakClient.GetRealm(testCtx, realmName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if realm.Attributes == nil {
+		realm.Attributes = map[string]interface{}{}
+	}
+	change(realm.Attributes)
+
+	if err := keycloakClient.UpdateRealm(testCtx, realm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testAccCheckKeycloakRealmAttributeAbsent(resourceName, key string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		realm, err := getRealmFromState(s, resourceName)
+		if err != nil {
+			return err
+		}
+
+		if value, ok := realm.Attributes[key]; ok {
+			return fmt.Errorf("expected realm %s to have no attribute %s, but it has the value %v", realm.Realm, key, value)
+		}
+
+		return nil
+	}
+}
+
 func testAccCheckKeycloakRealmWithInternalId(resourceName, id string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		realm, err := getRealmFromState(s, resourceName)
@@ -2340,6 +2693,61 @@ resource "keycloak_realm" "realm" {
 	browser_flow = "%s"
 }
 	`, realm, realmDisplayName, browserFlow)
+}
+
+func testKeycloakRealm_withManagedAttribute(realm, displayName, value string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm        = "%s"
+	enabled      = true
+	display_name = "%s"
+	attributes   = {
+		managed = "%s"
+	}
+}
+	`, realm, displayName, value)
+}
+
+func testKeycloakRealm_withLoginTheme(realm, displayName, loginTheme string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm        = "%s"
+	enabled      = true
+	display_name = "%s"
+	login_theme  = "%s"
+}
+	`, realm, displayName, loginTheme)
+}
+
+func testKeycloakRealm_withClientSessionTimeouts(realm, idleTimeout, maxLifespan string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm                       = "%s"
+	enabled                     = true
+	client_session_idle_timeout = "%s"
+	client_session_max_lifespan = "%s"
+}
+	`, realm, idleTimeout, maxLifespan)
+}
+
+func testKeycloakRealm_withAuthenticationBindings(realm, displayName, browserFlow string) string {
+	return fmt.Sprintf(`
+resource "keycloak_realm" "realm" {
+	realm        = "%s"
+	enabled      = true
+	display_name = "%s"
+}
+
+resource "keycloak_authentication_flow" "flow" {
+	realm_id = keycloak_realm.realm.id
+	alias    = "browserCopyFlow"
+}
+
+resource "keycloak_authentication_bindings" "bindings" {
+	realm_id     = keycloak_realm.realm.id
+	browser_flow = %s
+}
+	`, realm, displayName, browserFlow)
 }
 
 func testKeycloakRealm_withCustomAttribute(realm, key, value string) string {
