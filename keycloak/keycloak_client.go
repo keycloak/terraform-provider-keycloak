@@ -10,11 +10,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -762,177 +760,72 @@ func newHttpClient(tlsInsecureSkipVerify bool, clientTimeout int, caCert string,
 	}
 
 	retryClient := retryablehttp.NewClient()
-	retryClient.CheckRetry = RetryPolicy
 	retryClient.RetryMax = 5
 	retryClient.RetryWaitMin = time.Second * 1
 	retryClient.RetryWaitMax = time.Second * 60
 	// Hand the last response back to the caller once retries run out, so
 	// the Keycloak error body and status code are still reported.
 	retryClient.ErrorHandler = retryablehttp.PassthroughErrorHandler
-	// The inner client follows redirects, so it holds the cookie jar: it
-	// keeps cookies set by intermediate responses and, like any http.Client
-	// with a Jar, lets them replace same-name cookies the caller set.
-	retryClient.HTTPClient.Jar = cookieJar
-	retryClient.HTTPClient.Transport = &replacedCallerCookiesTransport{next: transport}
-	// http.Client adds the jar's cookies to the request it is given, and
-	// retryablehttp reuses that request for every attempt, so reset the
-	// Cookie header to what the caller sent before each retry. Otherwise a
-	// retry after a response that rotated a cookie sends both values.
-	retryClient.PrepareRetry = restoreCallerCookies
+	retryClient.HTTPClient.Transport = transport
+	// Retry each request on its own and leave redirects and cookies to the
+	// returned client. That way they work as in any http.Client, and callers
+	// can still set CheckRedirect or Jar on it.
+	retryClient.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	retryClient.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
+		retry, retryErr := RetryPolicy(ctx, resp, err)
+		if retry && err == nil && resp != nil {
+			applyResponseCookies(cookieJar, resp)
+		}
+		return retry, retryErr
+	}
 
 	httpClient := retryClient.StandardClient()
 	httpClient.Timeout = time.Second * time.Duration(clientTimeout)
-	httpClient.Transport = &callerCookiesTransport{next: httpClient.Transport}
+	httpClient.Transport = &clonedRequestTransport{next: httpClient.Transport}
+	httpClient.Jar = cookieJar
 
 	return httpClient, nil
 }
 
-type callerCookiesKey struct{}
-
-// callerCookies holds the Cookie header the caller set. A response that sets
-// a cookie with the same name removes it, so a retry does not bring back a
-// value that a redirect already replaced or deleted.
-type callerCookies struct {
-	mu     sync.Mutex
-	header []string
-	// origin is the URL of the caller's request. Caller cookies are only
-	// removed when a response sets a same-name cookie that would be sent
-	// back to this host, so a cookie set by another host (e.g. after a
-	// cross-host redirect) does not strip them from a retry.
-	origin *url.URL
+// clonedRequestTransport works on a copy of the request, so that a retry can
+// change its headers without changing the caller's request.
+type clonedRequestTransport struct {
+	next http.RoundTripper
 }
 
-// cookieScope is the host scope of a cookie set by a response.
-type cookieScope struct {
-	host     string
-	hostOnly bool
+func (t *clonedRequestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.next.RoundTrip(req.Clone(req.Context()))
 }
 
-// drop removes the caller cookies that set, sent in the response to a
-// request for respURL, replaces for the original host, the same way
-// http.Client does for the redirect that follows such a response, but only
-// for cookies whose host scope covers the original request's host.
-func (c *callerCookies) drop(respURL *url.URL, set []*http.Cookie) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.header) == 0 || len(set) == 0 {
+// applyResponseCookies saves the cookies of a response that is about to be
+// retried, which the returned client never sees, and replaces same-name
+// cookies in the request, so that the retry sends only the new values.
+func applyResponseCookies(jar http.CookieJar, resp *http.Response) {
+	set := resp.Cookies()
+	if len(set) == 0 {
 		return
 	}
-	originHost := strings.ToLower(c.origin.Hostname())
+	req := resp.Request
+	jar.SetCookies(req.URL, set)
+
 	names := make(map[string]bool, len(set))
 	for _, cookie := range set {
-		if scope, ok := cookieScopeFor(respURL, cookie); ok && scope.covers(originHost) {
-			names[cookie.Name] = true
-		}
+		names[cookie.Name] = true
 	}
-	if len(names) == 0 {
-		return
-	}
-	parsed := (&http.Request{Header: http.Header{"Cookie": c.header}}).Cookies()
-	kept := make([]string, 0, len(parsed))
-	for _, cookie := range parsed {
-		if !names[cookie.Name] {
-			kept = append(kept, cookie.Name+"="+cookie.Value)
-		}
-	}
-	if len(kept) == len(parsed) {
-		return
-	}
-	c.header = nil
-	if len(kept) > 0 {
-		slices.Sort(kept)
-		c.header = []string{strings.Join(kept, "; ")}
-	}
-}
-
-// cookieScopeFor returns the host scope a Set-Cookie from respURL gets in
-// the cookie jar. ok is false when the jar would reject the cookie.
-func cookieScopeFor(respURL *url.URL, cookie *http.Cookie) (cookieScope, bool) {
-	host := strings.ToLower(respURL.Hostname())
-	domain := cookie.Domain
-	if domain == "" {
-		return cookieScope{host: host, hostOnly: true}, true
-	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		// IP hosts only accept their own address, as a host-only cookie.
-		if strings.TrimPrefix(domain, ".") != host {
-			return cookieScope{}, false
-		}
-		return cookieScope{host: host, hostOnly: true}, true
-	}
-	domain = strings.ToLower(strings.TrimPrefix(domain, "."))
-	if domain == "" || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
-		return cookieScope{}, false
-	}
-	if host != domain && !hasDotSuffix(host, domain) {
-		return cookieScope{}, false
-	}
-	if suffix, _ := publicsuffix.PublicSuffix(domain); suffix == domain {
-		// A public suffix is stored as a host-only cookie.
-		return cookieScope{host: host, hostOnly: true}, true
-	}
-	return cookieScope{host: domain}, true
-}
-
-// covers reports whether a cookie with this scope is sent to host.
-func (s cookieScope) covers(host string) bool {
-	return s.host == host || (!s.hostOnly && hasDotSuffix(host, s.host))
-}
-
-func hasDotSuffix(s, suffix string) bool {
-	return len(s) > len(suffix) && s[len(s)-len(suffix)-1] == '.' && s[len(s)-len(suffix):] == suffix
-}
-
-func (c *callerCookies) values() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return slices.Clone(c.header)
-}
-
-// callerCookiesTransport records the Cookie header the caller set, for
-// restoreCallerCookies, and works on a copy of the request so the caller's
-// request is not changed by the jar.
-type callerCookiesTransport struct {
-	next http.RoundTripper
-}
-
-func (t *callerCookiesTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	cookies := &callerCookies{header: slices.Clone(req.Header.Values("Cookie")), origin: req.URL}
-	ctx := context.WithValue(req.Context(), callerCookiesKey{}, cookies)
-	return t.next.RoundTrip(req.Clone(ctx))
-}
-
-// replacedCallerCookiesTransport sits under the inner client, so it sees
-// every response of every attempt, redirects included, and removes the
-// caller cookies that a response replaced or deleted. The jar keeps the
-// newer values.
-type replacedCallerCookiesTransport struct {
-	next http.RoundTripper
-}
-
-func (t *replacedCallerCookiesTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.next.RoundTrip(req)
-	if err == nil && len(resp.Header["Set-Cookie"]) > 0 {
-		if cookies, ok := req.Context().Value(callerCookiesKey{}).(*callerCookies); ok {
-			cookies.drop(req.URL, resp.Cookies())
-		}
-	}
-	return resp, err
-}
-
-func restoreCallerCookies(req *http.Request) error {
-	cookies, ok := req.Context().Value(callerCookiesKey{}).(*callerCookies)
-	if !ok {
-		return nil
-	}
-	// retryablehttp makes a shallow copy of the request before a retry, so
-	// the header map is still shared with the previous attempt.
-	req.Header = req.Header.Clone()
+	current := req.Cookies()
 	req.Header.Del("Cookie")
-	for _, cookie := range cookies.values() {
-		req.Header.Add("Cookie", cookie)
+	for _, cookie := range current {
+		if !names[cookie.Name] {
+			req.AddCookie(cookie)
+		}
 	}
-	return nil
+	for _, cookie := range jar.Cookies(req.URL) {
+		if names[cookie.Name] {
+			req.AddCookie(cookie)
+		}
+	}
 }
 
 func NewSignedJWT(ctx context.Context, url, clientId, alg, jwtSigningKey string) (string, error) {

@@ -185,7 +185,9 @@ func TestNewHttpClient_retryAfterCookieRotationSendsOnlyNewCookie(t *testing.T) 
 	if attempts != 2 {
 		t.Errorf("expected 2 attempts, got %d", attempts)
 	}
-	if got := req.Header.Values("Cookie"); len(got) != 1 || got[0] != "extra=1" {
+	// http.Client adds the jar cookie to the request itself, but the retry
+	// must not change it further.
+	if got := req.Header.Values("Cookie"); len(got) != 1 || got[0] != "extra=1; session=old" {
 		t.Errorf("caller's request was modified, Cookie headers %q", got)
 	}
 }
@@ -266,7 +268,7 @@ func TestNewHttpClient_retryAfterRedirectKeepsReplacedCallerCookies(t *testing.T
 		t.Fatalf("newHttpClient: %v", err)
 	}
 
-	// The retry starts again at /start. The caller cookies that the first
+	// Only the request to /target is retried. The caller cookies that the
 	// redirect replaced or deleted must stay replaced or deleted, so the
 	// stale values are not sent next to the jar's newer ones.
 	req, err := http.NewRequest(http.MethodGet, server.URL+"/start", nil)
@@ -283,6 +285,9 @@ func TestNewHttpClient_retryAfterRedirectKeepsReplacedCallerCookies(t *testing.T
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("expected status 200 after retry, got %d (Cookie headers %q)", resp.StatusCode, body)
 	}
+	if got := starts.Load(); got != 1 {
+		t.Errorf("expected 1 request to /start, got %d", got)
+	}
 	if got := targets.Load(); got != 2 {
 		t.Errorf("expected 2 requests to /target, got %d", got)
 	}
@@ -291,31 +296,22 @@ func TestNewHttpClient_retryAfterRedirectKeepsReplacedCallerCookies(t *testing.T
 	}
 }
 
-func TestNewHttpClient_retryAfterCrossHostRedirectKeepsCallerCookie(t *testing.T) {
+func TestNewHttpClient_retryAfterCrossHostRedirect(t *testing.T) {
 	var starts, others atomic.Int32
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if others.Add(1) == 1 {
-			// This host-only cookie belongs to the redirect target, not
-			// to the original host.
 			http.SetCookie(w, &http.Cookie{Name: "session", Value: "other", Path: "/"})
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		_, _ = io.WriteString(w, "ok")
+		_, _ = io.WriteString(w, strings.Join(r.Header.Values("Cookie"), " | "))
 	}))
 	defer other.Close()
 	otherURL := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
 
 	start := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if starts.Add(1) > 1 {
-			cookies := r.Header.Values("Cookie")
-			if len(cookies) != 1 || cookies[0] != "session=caller; extra=1" {
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = io.WriteString(w, strings.Join(cookies, " | "))
-				return
-			}
-		}
+		starts.Add(1)
 		http.Redirect(w, r, otherURL+"/other", http.StatusFound)
 	}))
 	defer start.Close()
@@ -325,9 +321,8 @@ func TestNewHttpClient_retryAfterCrossHostRedirectKeepsCallerCookie(t *testing.T
 		t.Fatalf("newHttpClient: %v", err)
 	}
 
-	// The retry starts again at the original host. A same-name cookie set by
-	// the other host must not remove the caller cookie meant for the
-	// original host.
+	// Only the request to the other host is retried, with that host's
+	// cookie and without the caller cookies meant for the original host.
 	req, err := http.NewRequest(http.MethodGet, start.URL+"/start", nil)
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
@@ -339,10 +334,53 @@ func TestNewHttpClient_retryAfterCrossHostRedirectKeepsCallerCookie(t *testing.T
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("expected status 200 after retry, got %d (Cookie headers %q)", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusOK || string(body) != "session=other" {
+		t.Errorf("expected status 200 and only the other host's cookie, got %d and %q", resp.StatusCode, body)
 	}
-	if got := starts.Load(); got != 2 {
-		t.Errorf("expected 2 requests to /start, got %d", got)
+	if got := starts.Load(); got != 1 {
+		t.Errorf("expected 1 request to /start, got %d", got)
+	}
+	if got := others.Load(); got != 2 {
+		t.Errorf("expected 2 requests to /other, got %d", got)
+	}
+}
+
+func TestNewHttpClient_copyCanDisableRedirectsAndCookies(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "session", Value: "1", Path: "/"})
+		http.Redirect(w, r, "/target", http.StatusFound)
+	})
+	mux.HandleFunc("/cookies", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Join(r.Header.Values("Cookie"), " | "))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	shared, err := newHttpClient(false, 15, "", "", "")
+	if err != nil {
+		t.Fatalf("newHttpClient: %v", err)
+	}
+	httpClient := *shared
+	httpClient.Jar = nil
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	resp, err := httpClient.Get(server.URL + "/login")
+	if err != nil {
+		t.Fatalf("GET /login: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/target" || len(resp.Cookies()) != 1 {
+		t.Errorf("expected the redirect with its cookie, got status %d, location %q, cookies %v", resp.StatusCode, resp.Header.Get("Location"), resp.Cookies())
+	}
+
+	resp, err = httpClient.Get(server.URL + "/cookies")
+	if err != nil {
+		t.Fatalf("GET /cookies: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if len(body) != 0 {
+		t.Errorf("expected no cookies without a jar, got %q", body)
 	}
 }

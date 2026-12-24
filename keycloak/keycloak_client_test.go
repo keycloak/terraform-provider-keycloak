@@ -526,25 +526,21 @@ func TestNewHttpClient_rootCaCertificate(t *testing.T) {
 }
 
 // baseTransport returns the *http.Transport that newHttpClient configures,
-// underneath the caller-cookie and retrying round trippers.
+// underneath the request-cloning and retrying round trippers.
 func baseTransport(t *testing.T, httpClient *http.Client) *http.Transport {
 	t.Helper()
 
-	cookies, ok := httpClient.Transport.(*callerCookiesTransport)
+	cloned, ok := httpClient.Transport.(*clonedRequestTransport)
 	if !ok {
-		t.Fatalf("expected *callerCookiesTransport, got %T", httpClient.Transport)
+		t.Fatalf("expected *clonedRequestTransport, got %T", httpClient.Transport)
 	}
-	retrying, ok := cookies.next.(*retryablehttp.RoundTripper)
+	retrying, ok := cloned.next.(*retryablehttp.RoundTripper)
 	if !ok {
-		t.Fatalf("expected *retryablehttp.RoundTripper, got %T", cookies.next)
+		t.Fatalf("expected *retryablehttp.RoundTripper, got %T", cloned.next)
 	}
-	replaced, ok := retrying.Client.HTTPClient.Transport.(*replacedCallerCookiesTransport)
+	transport, ok := retrying.Client.HTTPClient.Transport.(*http.Transport)
 	if !ok {
-		t.Fatalf("expected *replacedCallerCookiesTransport, got %T", retrying.Client.HTTPClient.Transport)
-	}
-	transport, ok := replaced.next.(*http.Transport)
-	if !ok {
-		t.Fatalf("expected *http.Transport, got %T", replaced.next)
+		t.Fatalf("expected *http.Transport, got %T", retrying.Client.HTTPClient.Transport)
 	}
 	return transport
 }
