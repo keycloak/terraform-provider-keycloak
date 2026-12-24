@@ -170,7 +170,9 @@ This block supports the following arguments:
     - `username` - (Required) The SMTP server username.
     - `url` - (Required) The auth token URL.
     - `client_id` - (Required) The auth token client ID.
-    - `client_secret` - (Required) The auth token client secret.
+    - `client_secret` - (Optional) The auth token client secret. Stored in Terraform state. Exactly one of `client_secret` or `client_secret_wo` must be set.
+    - `client_secret_wo` - (Optional, Write-Only) The auth token client secret. Accepts ephemeral values and is not stored in Terraform plan or state. Requires Terraform 1.11 or later and `client_secret_wo_version`. Conflicts with `client_secret`.
+    - `client_secret_wo_version` - (Optional) A non-empty string identifying the client secret version. Required with `client_secret_wo`. Change this value to rotate the client secret; changing only `client_secret_wo` does not trigger rotation. Conflicts with `client_secret`.
     - `scope` - (Required) The auth token scope.
 
 
@@ -204,6 +206,36 @@ When migrating from `password`, remove it and configure both `password_wo` and `
 An empty `password` means that the realm has no SMTP password. If a password is set outside Terraform, for example in the admin console, the next plan shows that it will be removed, and the next apply removes it. To keep the SMTP password out of the Terraform state, use `password_wo` instead of an empty `password`.
 
 When using `password_wo`, also change `password_wo_version` when changing the SMTP host, port, SSL, STARTTLS, sender (`from`), or username. Keycloak cannot preserve a masked password when these destination settings change, so the provider requires a new version to resend the real password. Other realm settings and SMTP display names can be updated without changing the password version.
+
+`token_auth` supports `client_secret_wo` and `client_secret_wo_version` in the same way:
+
+```hcl
+variable "smtp_client_secret" {
+  type      = string
+  sensitive = true
+  ephemeral = true
+}
+
+resource "keycloak_realm" "realm" {
+  realm = "my-realm"
+
+  smtp_server {
+    host = "smtp.example.com"
+    from = "admin@example.com"
+
+    token_auth {
+      username                 = "smtp-user"
+      url                      = "https://idp.example.com/token"
+      client_id                = "smtp-client"
+      client_secret_wo         = var.smtp_client_secret
+      client_secret_wo_version = "v1"
+      scope                    = "smtp"
+    }
+  }
+}
+```
+
+When using `client_secret_wo`, change `client_secret_wo_version` when changing the SMTP host, port, SSL, STARTTLS, sender (`from`), username, or the token `url`, `client_id` or `scope`, for the same reason.
 
 ### Internationalization
 

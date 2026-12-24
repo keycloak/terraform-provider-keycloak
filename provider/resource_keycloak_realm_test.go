@@ -2508,3 +2508,29 @@ func TestAccKeycloakRealm_SmtpServerPasswordWriteOnly(t *testing.T) {
 		},
 	})
 }
+
+func TestAccKeycloakRealm_SmtpServerClientSecretWriteOnly(t *testing.T) {
+	realm := acctest.RandomWithPrefix("tf-acc-smtp-wo")
+	config := func(clientSecret, version, name string) string {
+		return strings.ReplaceAll(testKeycloakRealmSMTPClientSecretWriteOnlyConfig(clientSecret, version, name), "smtp-test", realm)
+	}
+	check := resource.ComposeTestCheckFunc(
+		resource.TestCheckNoResourceAttr("keycloak_realm.realm", "smtp_server.0.token_auth.0.client_secret_wo"),
+		resource.TestCheckResourceAttr("keycloak_realm.realm", "smtp_server.0.token_auth.0.client_secret", ""),
+	)
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRealmDestroy(),
+		Steps: []resource.TestStep{
+			{Config: config("first-secret", "v1", "first"), Check: check},
+			{Config: config("second-secret", "v1", "first"), PlanOnly: true, ExpectNonEmptyPlan: false},
+			{Config: config("second-secret", "v1", "updated"), Check: check},
+			{Config: config("second-secret", "v2", "updated"), Check: check},
+			{Config: config("second-secret", "v2", "updated"), PlanOnly: true, ExpectNonEmptyPlan: false},
+			{Config: strings.ReplaceAll(config("second-secret", "v2", "updated"), `host = "smtp.example.com"`, `host = "other.example.com"`), PlanOnly: true, ExpectError: regexp.MustCompile("SMTP destination settings changed")},
+			{Config: strings.ReplaceAll(config("second-secret", "v3", "updated"), `host = "smtp.example.com"`, `host = "other.example.com"`), Check: check},
+			{Config: strings.ReplaceAll(config("second-secret", "v2", "updated"), `client_secret_wo_version = "v2"`, ""), ExpectError: regexp.MustCompile("Missing required argument")},
+		},
+	})
+}
