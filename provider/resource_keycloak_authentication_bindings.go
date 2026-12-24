@@ -93,6 +93,16 @@ func resetAuthenticationBindingsForRealm(realm *keycloak.Realm, keycloakVersion 
 	realm.FirstBrokerLoginFlow = stringPointer("first broker login")
 }
 
+// The flow bindings are fields of the realm, and Keycloak can only replace a realm as a whole. The
+// bindings therefore take the same lock as keycloak_realm before they read the realm, and send back
+// everything they read, including its attributes.
+func lockAuthenticationBindingsRealm(ctx context.Context, keycloakClient *keycloak.KeycloakClient, data *schema.ResourceData, realmName string) (func(), error) {
+	// realm_internal_id is added to the schema when the provider is built; it is empty until the first read
+	realmInternalId, _ := data.Get("realm_internal_id").(string)
+
+	return lockRealmUpdate(ctx, keycloakClient, realmInternalId, realmName)
+}
+
 func resourceKeycloakAuthenticationBindingsCreate(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	keycloakClient := meta.(*keycloak.KeycloakClient)
 	keycloakVersion, err := keycloakClient.Version(ctx)
@@ -100,7 +110,13 @@ func resourceKeycloakAuthenticationBindingsCreate(ctx context.Context, data *sch
 		return diag.FromErr(err)
 	}
 
-	realm, err := keycloakClient.GetRealm(ctx, data.Get("realm_id").(string))
+	unlock, err := lockAuthenticationBindingsRealm(ctx, keycloakClient, data, data.Get("realm_id").(string))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	defer unlock()
+
+	realm, err := getRealmForUpdate(ctx, keycloakClient, data.Get("realm_id").(string))
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -151,7 +167,13 @@ func resourceKeycloakAuthenticationBindingsDelete(ctx context.Context, data *sch
 		return diag.FromErr(err)
 	}
 
-	realm, err := keycloakClient.GetRealm(ctx, realmNameOrId(data))
+	unlock, err := lockAuthenticationBindingsRealm(ctx, keycloakClient, data, realmNameOrId(data))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	defer unlock()
+
+	realm, err := getRealmForUpdate(ctx, keycloakClient, realmNameOrId(data))
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -173,7 +195,13 @@ func resourceKeycloakAuthenticationBindingsUpdate(ctx context.Context, data *sch
 		return diag.FromErr(err)
 	}
 
-	realm, err := keycloakClient.GetRealm(ctx, realmNameOrId(data))
+	unlock, err := lockAuthenticationBindingsRealm(ctx, keycloakClient, data, realmNameOrId(data))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	defer unlock()
+
+	realm, err := getRealmForUpdate(ctx, keycloakClient, realmNameOrId(data))
 	if err != nil {
 		return diag.FromErr(err)
 	}

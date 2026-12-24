@@ -1897,8 +1897,71 @@ func resourceKeycloakRealmRead(ctx context.Context, data *schema.ResourceData, m
 	return nil
 }
 
+// Keycloak can only replace a realm as a whole, and it removes every attribute that is missing from
+// the request. Whoever changes a part of a realm therefore reads it, changes it and writes it back.
+// Everything that does this must hold the same lock per realm from before the read until after the
+// write; otherwise concurrent updates in one apply overwrite each other's changes. The key uses the
+// realm's internal id, which stays the same when the realm is renamed.
+func realmUpdateMutexKey(realmInternalId string) string {
+	return fmt.Sprintf("realm-update:%s", realmInternalId)
+}
+
+// getRealmForUpdate reads a realm that is about to be changed and written back. Keycloak answers an
+// account that may not view a realm with little more than the realm's name, and Keycloak 26.0 does
+// the same for a token that is older than the realm. The update is then rejected, sent again with a
+// new token, and resets everything that the read did not show. Whoever may update a realm may also
+// view it, so a realm that comes back without its id is read again with a new token.
+func getRealmForUpdate(ctx context.Context, keycloakClient *keycloak.KeycloakClient, realmName string) (*keycloak.Realm, error) {
+	realm, err := keycloakClient.GetRealm(ctx, realmName)
+	if err != nil || realm.Id != "" {
+		return realm, err
+	}
+
+	if err := keycloakClient.Refresh(ctx); err != nil {
+		return nil, err
+	}
+
+	return keycloakClient.GetRealm(ctx, realmName)
+}
+
+// lockRealmUpdate takes the update lock of a realm and returns the function that releases it. A
+// caller that does not know the internal id passes an empty string, and the id is looked up by
+// name. The name is only used as the key when Keycloak does not show the id to this account. The
+// lock is not reentrant.
+func lockRealmUpdate(ctx context.Context, keycloakClient *keycloak.KeycloakClient, realmInternalId, realmName string) (func(), error) {
+	if realmInternalId == "" {
+		realm, err := getRealmForUpdate(ctx, keycloakClient, realmName)
+		if err != nil {
+			return nil, err
+		}
+
+		realmInternalId = realm.Id
+	}
+
+	if realmInternalId == "" {
+		realmInternalId = realmName
+	}
+
+	key := realmUpdateMutexKey(realmInternalId)
+	keycloakClient.Mutex.Lock(key)
+
+	return func() { keycloakClient.Mutex.Unlock(key) }, nil
+}
+
+// realmAttributesOfArguments are the attributes in which Keycloak keeps settings that have an argument
+// of their own in keycloak_realm, and that it lists among the attributes of a realm. Keycloak only
+// resets such a setting when an update has neither the field nor the attribute, and a field that is
+// zero is not sent. They are therefore not kept like an attribute that is set outside of Terraform.
+var realmAttributesOfArguments = []string{"clientSessionIdleTimeout", "clientSessionMaxLifespan"}
+
 func resourceKeycloakRealmUpdate(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	keycloakClient := meta.(*keycloak.KeycloakClient)
+
+	// Without this, a failed update leaves the planned values in the state. The attributes in the
+	// state decide which attributes the next update removes, so they must be those of the last
+	// update that reached Keycloak.
+	data.Partial(true)
+
 	keycloakVersion, err := keycloakClient.Version(ctx)
 	if err != nil {
 		return diag.FromErr(err)
@@ -1909,8 +1972,21 @@ func resourceKeycloakRealmUpdate(ctx context.Context, data *schema.ResourceData,
 		return diag.FromErr(err)
 	}
 
+	// old state has no internal id; it is then looked up by the name in the state
+	internalId := data.Get("internal_id").(string)
+	unlock, err := lockRealmUpdate(ctx, keycloakClient, internalId, data.Id())
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	defer unlock()
+
 	// the old name may belong to another realm by now, so the realm is found by its internal id
-	currentRealm, err := keycloakClient.GetRealmByInternalId(ctx, data.Get("internal_id").(string), data.Id())
+	var currentRealm *keycloak.Realm
+	if internalId != "" {
+		currentRealm, err = keycloakClient.GetRealmByInternalId(ctx, internalId, data.Id())
+	} else {
+		currentRealm, err = getRealmForUpdate(ctx, keycloakClient, data.Id())
+	}
 	if err != nil {
 		return diag.FromErr(err)
 	}
@@ -1929,12 +2005,27 @@ func resourceKeycloakRealmUpdate(ctx context.Context, data *schema.ResourceData,
 		return diag.FromErr(err)
 	}
 
+	// Keycloak removes every attribute that is missing from the update, so send the current
+	// attributes as well and change only those that are or were configured here. Leaving the
+	// attributes out of the request is not an option either: Keycloak then resets the CIBA and PAR
+	// settings of the realm (https://github.com/keycloak/keycloak/issues/56546). The merged
+	// attributes only go into the request; the state keeps the configured ones.
+	oldAttributes, newAttributes := data.GetChange("attributes")
+	request := *realm
+	request.Attributes = keycloak.MergeRealmAttributes(currentRealm.Attributes, oldAttributes.(map[string]interface{}), newAttributes.(map[string]interface{}))
+	for _, key := range realmAttributesOfArguments {
+		if _, configured := realm.Attributes[key]; !configured {
+			delete(request.Attributes, key)
+		}
+	}
+
 	// if "realm" changed, Keycloak renames the realm in place
 	renamed := currentRealm.Realm != realm.Realm
-	err = keycloakClient.UpdateRealmByName(ctx, currentRealm.Realm, realm)
+	err = keycloakClient.UpdateRealmByName(ctx, currentRealm.Realm, &request)
 	if err != nil {
 		return diag.FromErr(err)
 	}
+	data.Partial(false)
 
 	// the realm has been renamed: record that before anything else can fail
 	setRealmData(data, realm, keycloakVersion)

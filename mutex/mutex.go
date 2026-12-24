@@ -32,6 +32,12 @@ func (m *KeyValue) Lock(key string) {
 	m.get(key).Lock()
 }
 
+// TryLock locks the mutex for the given key if it is free,
+// and reports whether it did.
+func (m *KeyValue) TryLock(key string) bool {
+	return m.get(key).TryLock()
+}
+
 // Unlock the mutex for the given key.
 func (m *KeyValue) Unlock(key string) {
 	log.Printf("[DEBUG] Unlocking mutex for key: %q", key)
