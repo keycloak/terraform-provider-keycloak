@@ -26,6 +26,7 @@ func resourceKeycloakUser() *schema.Resource {
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceKeycloakUserImport,
 		},
+		CustomizeDiff: planEmptyRequiredActions,
 		Schema: map[string]*schema.Schema{
 			"realm_id": {
 				Type:     schema.TypeString,
@@ -73,6 +74,9 @@ func resourceKeycloakUser() *schema.Resource {
 				Type:     schema.TypeSet,
 				Elem:     &schema.Schema{Type: schema.TypeString},
 				Optional: true,
+				// Keycloak adds required actions itself, such as UPDATE_PASSWORD for a temporary
+				// password, so these are left alone when the argument is not in the configuration
+				Computed: true,
 			},
 			"federated_identity": {
 				Type:     schema.TypeSet,
@@ -218,18 +222,42 @@ func getInitialPasswordFromData(data *schema.ResourceData) (*userInitialPassword
 	return initialPassword, nil
 }
 
+// requiredActionsOmitted returns true when required_actions is not part of the configuration, as
+// opposed to being configured as an empty set.
+func requiredActionsOmitted(rawConfig cty.Value) bool {
+	return rawConfig.IsNull() || !rawConfig.IsKnown() || rawConfig.GetAttr("required_actions").IsNull()
+}
+
+// planEmptyRequiredActions plans the removal of all required actions when required_actions is
+// configured as an empty set. For an optional and computed set, the SDK does not tell an empty set
+// from an omitted one, and would keep the actions which are in the state.
+func planEmptyRequiredActions(_ context.Context, diff *schema.ResourceDiff, _ interface{}) error {
+	rawConfig := diff.GetRawConfig()
+	if requiredActionsOmitted(rawConfig) {
+		return nil
+	}
+
+	requiredActions := rawConfig.GetAttr("required_actions")
+	if !requiredActions.IsWhollyKnown() || requiredActions.LengthInt() > 0 {
+		return nil
+	}
+
+	return diff.SetNew("required_actions", []interface{}{})
+}
+
 func mapFromDataToUser(data *schema.ResourceData) *keycloak.User {
 	attributes := map[string][]string{}
-	// Keep this a non-nil slice: a nil slice is sent as "requiredActions": null,
-	// which Keycloak ignores, so the last required action of a user could never
-	// be cleared and the plan kept showing the same removal.
-	requiredActions := []string{}
 
-	if v, ok := data.GetOk("required_actions"); ok {
-		for _, requiredAction := range v.(*schema.Set).List() {
+	// A nil slice is sent as "requiredActions": null, which Keycloak ignores, so the required actions
+	// of the user stay as they are. An empty slice removes all of them.
+	var requiredActions []string
+	if !requiredActionsOmitted(data.GetRawConfig()) {
+		requiredActions = []string{}
+		for _, requiredAction := range data.Get("required_actions").(*schema.Set).List() {
 			requiredActions = append(requiredActions, requiredAction.(string))
 		}
 	}
+
 	if v, ok := data.GetOk("attributes"); ok {
 		for key, value := range v.(map[string]interface{}) {
 			attributes[key] = strings.Split(value.(string), MULTIVALUE_ATTRIBUTE_SEPARATOR)
@@ -329,8 +357,13 @@ func resourceKeycloakUserCreate(ctx context.Context, data *schema.ResourceData, 
 			return diag.FromErr(fmt.Errorf("no user found for username %s", username))
 		}
 
+		requiredActions := user.RequiredActions
 		if err = mergo.Merge(user, existingUser); err != nil {
 			return diag.FromErr(err)
+		}
+		// mergo treats an empty slice as unset, but here it means that all required actions are removed
+		if requiredActions != nil {
+			user.RequiredActions = requiredActions
 		}
 		err = keycloakClient.UpdateUser(ctx, user)
 		if err != nil {
@@ -389,7 +422,8 @@ func resourceKeycloakUserUpdate(ctx context.Context, data *schema.ResourceData, 
 
 	mapFromUserToData(data, user)
 
-	return nil
+	// required actions which are left under Keycloak's control are only known after reading the user
+	return resourceKeycloakUserRead(ctx, data, meta)
 }
 
 func resourceKeycloakUserDelete(ctx context.Context, data *schema.ResourceData, meta interface{}) diag.Diagnostics {
