@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -794,19 +795,38 @@ type callerCookiesKey struct{}
 type callerCookies struct {
 	mu     sync.Mutex
 	header []string
+	// origin is the URL of the caller's request. Caller cookies are only
+	// removed when a response sets a same-name cookie that would be sent
+	// back to this host, so a cookie set by another host (e.g. after a
+	// cross-host redirect) does not strip them from a retry.
+	origin *url.URL
 }
 
-// drop removes the caller cookies that set replaces, the same way
-// http.Client does for the redirect that follows such a response.
-func (c *callerCookies) drop(set []*http.Cookie) {
+// cookieScope is the host scope of a cookie set by a response.
+type cookieScope struct {
+	host     string
+	hostOnly bool
+}
+
+// drop removes the caller cookies that set, sent in the response to a
+// request for respURL, replaces for the original host, the same way
+// http.Client does for the redirect that follows such a response, but only
+// for cookies whose host scope covers the original request's host.
+func (c *callerCookies) drop(respURL *url.URL, set []*http.Cookie) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.header) == 0 || len(set) == 0 {
 		return
 	}
+	originHost := strings.ToLower(c.origin.Hostname())
 	names := make(map[string]bool, len(set))
 	for _, cookie := range set {
-		names[cookie.Name] = true
+		if scope, ok := cookieScopeFor(respURL, cookie); ok && scope.covers(originHost) {
+			names[cookie.Name] = true
+		}
+	}
+	if len(names) == 0 {
+		return
 	}
 	parsed := (&http.Request{Header: http.Header{"Cookie": c.header}}).Cookies()
 	kept := make([]string, 0, len(parsed))
@@ -825,6 +845,44 @@ func (c *callerCookies) drop(set []*http.Cookie) {
 	}
 }
 
+// cookieScopeFor returns the host scope a Set-Cookie from respURL gets in
+// the cookie jar. ok is false when the jar would reject the cookie.
+func cookieScopeFor(respURL *url.URL, cookie *http.Cookie) (cookieScope, bool) {
+	host := strings.ToLower(respURL.Hostname())
+	domain := cookie.Domain
+	if domain == "" {
+		return cookieScope{host: host, hostOnly: true}, true
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		// IP hosts only accept their own address, as a host-only cookie.
+		if strings.TrimPrefix(domain, ".") != host {
+			return cookieScope{}, false
+		}
+		return cookieScope{host: host, hostOnly: true}, true
+	}
+	domain = strings.ToLower(strings.TrimPrefix(domain, "."))
+	if domain == "" || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
+		return cookieScope{}, false
+	}
+	if host != domain && !hasDotSuffix(host, domain) {
+		return cookieScope{}, false
+	}
+	if suffix, _ := publicsuffix.PublicSuffix(domain); suffix == domain {
+		// A public suffix is stored as a host-only cookie.
+		return cookieScope{host: host, hostOnly: true}, true
+	}
+	return cookieScope{host: domain}, true
+}
+
+// covers reports whether a cookie with this scope is sent to host.
+func (s cookieScope) covers(host string) bool {
+	return s.host == host || (!s.hostOnly && hasDotSuffix(host, s.host))
+}
+
+func hasDotSuffix(s, suffix string) bool {
+	return len(s) > len(suffix) && s[len(s)-len(suffix)-1] == '.' && s[len(s)-len(suffix):] == suffix
+}
+
 func (c *callerCookies) values() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -839,7 +897,7 @@ type callerCookiesTransport struct {
 }
 
 func (t *callerCookiesTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	cookies := &callerCookies{header: slices.Clone(req.Header.Values("Cookie"))}
+	cookies := &callerCookies{header: slices.Clone(req.Header.Values("Cookie")), origin: req.URL}
 	ctx := context.WithValue(req.Context(), callerCookiesKey{}, cookies)
 	return t.next.RoundTrip(req.Clone(ctx))
 }
@@ -856,7 +914,7 @@ func (t *replacedCallerCookiesTransport) RoundTrip(req *http.Request) (*http.Res
 	resp, err := t.next.RoundTrip(req)
 	if err == nil && len(resp.Header["Set-Cookie"]) > 0 {
 		if cookies, ok := req.Context().Value(callerCookiesKey{}).(*callerCookies); ok {
-			cookies.drop(resp.Cookies())
+			cookies.drop(req.URL, resp.Cookies())
 		}
 	}
 	return resp, err

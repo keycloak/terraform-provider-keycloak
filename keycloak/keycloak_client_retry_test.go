@@ -290,3 +290,59 @@ func TestNewHttpClient_retryAfterRedirectKeepsReplacedCallerCookies(t *testing.T
 		t.Errorf("caller's request was modified, Cookie headers %q", got)
 	}
 }
+
+func TestNewHttpClient_retryAfterCrossHostRedirectKeepsCallerCookie(t *testing.T) {
+	var starts, others atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if others.Add(1) == 1 {
+			// This host-only cookie belongs to the redirect target, not
+			// to the original host.
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "other", Path: "/"})
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer other.Close()
+	otherURL := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+
+	start := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if starts.Add(1) > 1 {
+			cookies := r.Header.Values("Cookie")
+			if len(cookies) != 1 || cookies[0] != "session=caller; extra=1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = io.WriteString(w, strings.Join(cookies, " | "))
+				return
+			}
+		}
+		http.Redirect(w, r, otherURL+"/other", http.StatusFound)
+	}))
+	defer start.Close()
+
+	httpClient, err := newHttpClient(false, 15, "", "", "")
+	if err != nil {
+		t.Fatalf("newHttpClient: %v", err)
+	}
+
+	// The retry starts again at the original host. A same-name cookie set by
+	// the other host must not remove the caller cookie meant for the
+	// original host.
+	req, err := http.NewRequest(http.MethodGet, start.URL+"/start", nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header.Set("Cookie", "session=caller; extra=1")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /start: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200 after retry, got %d (Cookie headers %q)", resp.StatusCode, body)
+	}
+	if got := starts.Load(); got != 2 {
+		t.Errorf("expected 2 requests to /start, got %d", got)
+	}
+}

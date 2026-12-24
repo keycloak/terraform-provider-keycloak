@@ -315,7 +315,8 @@ func TestKeycloakClientScopeAssignmentsMoveReusesAssignedScopeIDs(t *testing.T) 
 }
 
 // clientScopeAssignmentsMockServer serves one realm and one client whose
-// assignments live in memory. failPut makes the first PUT for that scope fail.
+// assignments live in memory. failPut makes the first PUT for that scope fail
+// with a non-retryable 400.
 type clientScopeAssignmentsMockServer struct {
 	mu        sync.Mutex
 	clientRep string
@@ -362,7 +363,8 @@ func (m *clientScopeAssignmentsMockServer) serve(t *testing.T) *httptest.Server 
 		case r.Method == http.MethodPut && target != "":
 			if scopeName == m.failPut {
 				m.failPut = ""
-				http.Error(w, `{"error":"simulated server failure"}`, http.StatusInternalServerError)
+				// 400 is not retried by the HTTP client, so the create fails.
+				http.Error(w, `{"error":"simulated server failure"}`, http.StatusBadRequest)
 				return
 			}
 			m.writes = append(m.writes, r.Method+" "+target+"/"+scopeName)
