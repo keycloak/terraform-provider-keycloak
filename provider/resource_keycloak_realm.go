@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/go-version"
@@ -412,12 +413,38 @@ func resourceKeycloakRealm() *schema.Resource {
 										Required: true,
 									},
 									"client_secret": {
-										Type:      schema.TypeString,
-										Required:  true,
-										Sensitive: true,
-										DiffSuppressFunc: func(_, authTokenClientSecret, _ string, _ *schema.ResourceData) bool {
+										Type:          schema.TypeString,
+										Optional:      true,
+										Sensitive:     true,
+										ConflictsWith: []string{"smtp_server.0.token_auth.0.client_secret_wo", "smtp_server.0.token_auth.0.client_secret_wo_version"},
+										ExactlyOneOf:  []string{"smtp_server.0.token_auth.0.client_secret", "smtp_server.0.token_auth.0.client_secret_wo"},
+										DiffSuppressFunc: func(_, authTokenClientSecret, _ string, data *schema.ResourceData) bool {
+											// With the write-only secret, the masked value must leave state, as it does when applied.
+											oldVersion, newVersion := data.GetChange("smtp_server.0.token_auth.0.client_secret_wo_version")
+											if oldVersion != "" || newVersion != "" {
+												return false
+											}
 											return authTokenClientSecret == "**********"
 										},
+									},
+									"client_secret_wo": {
+										Type:          schema.TypeString,
+										Optional:      true,
+										Sensitive:     true,
+										WriteOnly:     true,
+										ConflictsWith: []string{"smtp_server.0.token_auth.0.client_secret"},
+										ExactlyOneOf:  []string{"smtp_server.0.token_auth.0.client_secret", "smtp_server.0.token_auth.0.client_secret_wo"},
+										RequiredWith:  []string{"smtp_server.0.token_auth.0.client_secret_wo_version"},
+										ValidateFunc:  validation.StringIsNotEmpty,
+										Description:   "The auth token client secret as a write-only argument",
+									},
+									"client_secret_wo_version": {
+										Type:          schema.TypeString,
+										Optional:      true,
+										ConflictsWith: []string{"smtp_server.0.token_auth.0.client_secret"},
+										RequiredWith:  []string{"smtp_server.0.token_auth.0.client_secret_wo"},
+										ValidateFunc:  validation.StringIsNotEmpty,
+										Description:   "Change this value to update the write-only auth token client secret",
 									},
 									"scope": {
 										Type:     schema.TypeString,
@@ -827,6 +854,7 @@ func resourceKeycloakRealm() *schema.Resource {
 }
 
 const realmSMTPPasswordVersionRequired = "SMTP destination settings changed; change smtp_server.auth.password_wo_version to send the real password and preserve SMTP authentication"
+const realmSMTPClientSecretVersionRequired = "SMTP destination settings changed; change smtp_server.token_auth.client_secret_wo_version to send the real client secret and preserve SMTP authentication"
 
 // validateRealmRenameDiff stops renames that Keycloak or the provider itself cannot survive, at plan time.
 func validateRealmRenameDiff(_ context.Context, diff *schema.ResourceDiff, meta interface{}) error {
@@ -843,18 +871,39 @@ func validateRealmRenameDiff(_ context.Context, diff *schema.ResourceDiff, meta 
 	return nil
 }
 
+// validateRealmSMTPPasswordVersionDiff requires a new write-only credential version when the SMTP destination
+// changes, because Keycloak drops a masked password or client secret in that case.
 func validateRealmSMTPPasswordVersionDiff(_ context.Context, diff *schema.ResourceDiff, _ interface{}) error {
-	const versionPath = "smtp_server.0.auth.0.password_wo_version"
-	if diff.Id() == "" || !diff.NewValueKnown(versionPath) || diff.Get(versionPath).(string) == "" || diff.HasChange(versionPath) {
-		return nil
-	}
-
-	for _, path := range []string{
+	destination := []string{
 		"smtp_server.0.host", "smtp_server.0.port", "smtp_server.0.ssl",
-		"smtp_server.0.starttls", "smtp_server.0.from", "smtp_server.0.auth.0.username",
+		"smtp_server.0.starttls", "smtp_server.0.from",
+	}
+	for _, check := range []struct {
+		versionPath string
+		paths       []string
+		message     string
+	}{
+		{
+			versionPath: "smtp_server.0.auth.0.password_wo_version",
+			paths:       append(slices.Clone(destination), "smtp_server.0.auth.0.username"),
+			message:     realmSMTPPasswordVersionRequired,
+		},
+		{
+			versionPath: "smtp_server.0.token_auth.0.client_secret_wo_version",
+			paths: append(slices.Clone(destination),
+				"smtp_server.0.token_auth.0.username", "smtp_server.0.token_auth.0.url",
+				"smtp_server.0.token_auth.0.client_id", "smtp_server.0.token_auth.0.scope",
+			),
+			message: realmSMTPClientSecretVersionRequired,
+		},
 	} {
-		if diff.NewValueKnown(path) && diff.HasChange(path) {
-			return fmt.Errorf("%s (%s)", realmSMTPPasswordVersionRequired, path)
+		if diff.Id() == "" || !diff.NewValueKnown(check.versionPath) || diff.Get(check.versionPath).(string) == "" || diff.HasChange(check.versionPath) {
+			continue
+		}
+		for _, path := range check.paths {
+			if diff.NewValueKnown(path) && diff.HasChange(path) {
+				return fmt.Errorf("%s (%s)", check.message, path)
+			}
 		}
 	}
 	return nil
@@ -900,6 +949,10 @@ func getRealmSMTPPasswordFromData(data *schema.ResourceData) (string, bool) {
 }
 
 func getRealmSMTPClientSecretFromData(data *schema.ResourceData) (string, bool) {
+	if _, ok := data.GetOk("smtp_server.0.token_auth.0.client_secret_wo_version"); ok {
+		return "", false
+	}
+
 	if v, ok := data.GetOk("smtp_server"); ok {
 		smtpSettings := v.([]interface{})[0].(map[string]interface{})
 		tokenConfig := smtpSettings["token_auth"].([]interface{})
@@ -1080,6 +1133,19 @@ func getRealmFromData(data *schema.ResourceData, keycloakVersion *version.Versio
 			smtpServer.AuthTokenUrl = tokenAuth["url"].(string)
 			smtpServer.AuthTokenClientId = tokenAuth["client_id"].(string)
 			smtpServer.AuthTokenClientSecret = tokenAuth["client_secret"].(string)
+			if tokenAuth["client_secret_wo_version"].(string) != "" {
+				smtpServer.AuthTokenClientSecret = ""
+				if data.Id() == "" || data.HasChange("smtp_server.0.token_auth.0.client_secret_wo_version") {
+					clientSecret, diags := data.GetRawConfigAt(cty.GetAttrPath("smtp_server").IndexInt(0).GetAttr("token_auth").IndexInt(0).GetAttr("client_secret_wo"))
+					if diags.HasError() {
+						return nil, fmt.Errorf("error reading 'smtp_server.token_auth.client_secret_wo' argument")
+					}
+					if !clientSecret.IsKnown() || clientSecret.IsNull() || !clientSecret.Type().Equals(cty.String) {
+						return nil, fmt.Errorf("'smtp_server.token_auth.client_secret_wo' must be a known, non-null string")
+					}
+					smtpServer.AuthTokenClientSecret = clientSecret.AsString()
+				}
+			}
 			smtpServer.AuthTokenScope = tokenAuth["scope"].(string)
 		} else {
 			smtpServer.Auth = false
@@ -1637,7 +1703,11 @@ func setRealmData(data *schema.ResourceData, realm *keycloak.Realm, keycloakVers
 				token_auth["username"] = realm.SmtpServer.User
 				token_auth["url"] = realm.SmtpServer.AuthTokenUrl
 				token_auth["client_id"] = realm.SmtpServer.AuthTokenClientId
-				token_auth["client_secret"] = realm.SmtpServer.AuthTokenClientSecret
+				if clientSecretVersion, ok := data.GetOk("smtp_server.0.token_auth.0.client_secret_wo_version"); ok {
+					token_auth["client_secret_wo_version"] = clientSecretVersion.(string)
+				} else {
+					token_auth["client_secret"] = realm.SmtpServer.AuthTokenClientSecret
+				}
 				token_auth["scope"] = realm.SmtpServer.AuthTokenScope
 
 				smtpSettings["token_auth"] = []interface{}{token_auth}
@@ -1922,6 +1992,14 @@ func resourceKeycloakRealmUpdate(ctx context.Context, data *schema.ResourceData,
 			return diag.Errorf("%s", realmSMTPPasswordVersionRequired)
 		}
 		realm.SmtpServer.Password = currentRealm.SmtpServer.Password
+	}
+
+	if _, ok := data.GetOk("smtp_server.0.token_auth.0.client_secret_wo_version"); ok && !data.HasChange("smtp_server.0.token_auth.0.client_secret_wo_version") {
+		// Same as the password above: Keycloak only keeps a masked client secret while the destination is unchanged.
+		if !realmSMTPDestinationUnchanged(currentRealm.SmtpServer, realm.SmtpServer) {
+			return diag.Errorf("%s", realmSMTPClientSecretVersionRequired)
+		}
+		realm.SmtpServer.AuthTokenClientSecret = currentRealm.SmtpServer.AuthTokenClientSecret
 	}
 
 	err = keycloakClient.ValidateRealm(ctx, realm)
