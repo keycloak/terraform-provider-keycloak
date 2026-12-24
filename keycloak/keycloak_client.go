@@ -738,6 +738,13 @@ func RetryPolicy(ctx context.Context, resp *http.Response, err error) (bool, err
 		return true, ctx.Err()
 	}
 
+	// Connection errors come without a response, so let the default
+	// policy decide (it retries unless the error is permanent, e.g. a
+	// TLS certificate verification failure).
+	if err != nil || resp == nil {
+		return retryablehttp.DefaultRetryPolicy(ctx, resp, err)
+	}
+
 	// 429 Too Many Requests is recoverable. Sometimes the server puts
 	// a Retry-After response header to indicate when the server is
 	// available to start processing request from client.
@@ -787,17 +794,72 @@ func newHttpClient(tlsInsecureSkipVerify bool, clientTimeout int, caCert string,
 	}
 
 	retryClient := retryablehttp.NewClient()
-	retryClient.CheckRetry = RetryPolicy
 	retryClient.RetryMax = 5
 	retryClient.RetryWaitMin = time.Second * 1
 	retryClient.RetryWaitMax = time.Second * 60
+	// Hand the last response back to the caller once retries run out, so
+	// the Keycloak error body and status code are still reported.
+	retryClient.ErrorHandler = retryablehttp.PassthroughErrorHandler
+	retryClient.HTTPClient.Transport = transport
+	// Retry each request on its own and leave redirects and cookies to the
+	// returned client. That way they work as in any http.Client, and callers
+	// can still set CheckRedirect or Jar on it.
+	retryClient.HTTPClient.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	retryClient.CheckRetry = func(ctx context.Context, resp *http.Response, err error) (bool, error) {
+		retry, retryErr := RetryPolicy(ctx, resp, err)
+		if retry && err == nil && resp != nil {
+			applyResponseCookies(cookieJar, resp)
+		}
+		return retry, retryErr
+	}
 
 	httpClient := retryClient.StandardClient()
 	httpClient.Timeout = time.Second * time.Duration(clientTimeout)
-	httpClient.Transport = transport
+	httpClient.Transport = &clonedRequestTransport{next: httpClient.Transport}
 	httpClient.Jar = cookieJar
 
 	return httpClient, nil
+}
+
+// clonedRequestTransport works on a copy of the request, so that a retry can
+// change its headers without changing the caller's request.
+type clonedRequestTransport struct {
+	next http.RoundTripper
+}
+
+func (t *clonedRequestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.next.RoundTrip(req.Clone(req.Context()))
+}
+
+// applyResponseCookies saves the cookies of a response that is about to be
+// retried, which the returned client never sees, and replaces same-name
+// cookies in the request, so that the retry sends only the new values.
+func applyResponseCookies(jar http.CookieJar, resp *http.Response) {
+	set := resp.Cookies()
+	if len(set) == 0 {
+		return
+	}
+	req := resp.Request
+	jar.SetCookies(req.URL, set)
+
+	names := make(map[string]bool, len(set))
+	for _, cookie := range set {
+		names[cookie.Name] = true
+	}
+	current := req.Cookies()
+	req.Header.Del("Cookie")
+	for _, cookie := range current {
+		if !names[cookie.Name] {
+			req.AddCookie(cookie)
+		}
+	}
+	for _, cookie := range jar.Cookies(req.URL) {
+		if names[cookie.Name] {
+			req.AddCookie(cookie)
+		}
+	}
 }
 
 func NewSignedJWT(ctx context.Context, url, clientId, alg, jwtSigningKey string) (string, error) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/go-retryablehttp"
 	"github.com/hashicorp/go-version"
 	"github.com/keycloak/terraform-provider-keycloak/helper"
 )
@@ -157,10 +158,7 @@ func TestAccKeycloakClientConnectHttpsMtlsAuth_rejected(t *testing.T) {
 			}
 
 			if tt.clientCertificate != nil {
-				transport, ok := keycloakClient.httpClient.Transport.(*http.Transport)
-				if !ok {
-					t.Fatalf("expected *http.Transport, got %T", keycloakClient.httpClient.Transport)
-				}
+				transport := baseTransport(t, keycloakClient.httpClient)
 				// Keycloak names the CAs it accepts in its certificate request,
 				// and Go doesn't send a configured certificate whose issuer
 				// isn't among them. Send it anyway, so that Keycloak has to
@@ -513,10 +511,7 @@ func TestNewHttpClient_rootCaCertificate(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 
-			transport, ok := httpClient.Transport.(*http.Transport)
-			if !ok {
-				t.Fatalf("expected *http.Transport, got %T", httpClient.Transport)
-			}
+			transport := baseTransport(t, httpClient)
 			if tt.caCert == "" && transport.TLSClientConfig.RootCAs != nil {
 				t.Fatalf("expected no custom root CAs when root_ca_certificate is empty")
 			}
@@ -525,4 +520,24 @@ func TestNewHttpClient_rootCaCertificate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// baseTransport returns the *http.Transport that newHttpClient configures,
+// underneath the request-cloning and retrying round trippers.
+func baseTransport(t *testing.T, httpClient *http.Client) *http.Transport {
+	t.Helper()
+
+	cloned, ok := httpClient.Transport.(*clonedRequestTransport)
+	if !ok {
+		t.Fatalf("expected *clonedRequestTransport, got %T", httpClient.Transport)
+	}
+	retrying, ok := cloned.next.(*retryablehttp.RoundTripper)
+	if !ok {
+		t.Fatalf("expected *retryablehttp.RoundTripper, got %T", cloned.next)
+	}
+	transport, ok := retrying.Client.HTTPClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", retrying.Client.HTTPClient.Transport)
+	}
+	return transport
 }
