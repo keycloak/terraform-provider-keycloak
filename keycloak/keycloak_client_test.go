@@ -158,10 +158,7 @@ func TestAccKeycloakClientConnectHttpsMtlsAuth_rejected(t *testing.T) {
 			}
 
 			if tt.clientCertificate != nil {
-				transport, ok := keycloakClient.httpClient.Transport.(*http.Transport)
-				if !ok {
-					t.Fatalf("expected *http.Transport, got %T", keycloakClient.httpClient.Transport)
-				}
+				transport := baseTransport(t, keycloakClient.httpClient)
 				// Keycloak names the CAs it accepts in its certificate request,
 				// and Go doesn't send a configured certificate whose issuer
 				// isn't among them. Send it anyway, so that Keycloak has to
