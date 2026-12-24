@@ -7,6 +7,9 @@ page_title: "keycloak_docker_client Resource"
 Allows for creating and managing Keycloak clients that use the Docker v2 protocol, for example a Docker registry that
 authenticates against Keycloak.
 
+~> The `docker` feature must be enabled on the Keycloak server (`--features=docker`). Without it, Keycloak rejects
+clients with the `docker-v2` protocol.
+
 ## Example Usage
 
 ```hcl

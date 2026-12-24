@@ -36,6 +36,10 @@ func (keycloakClient *KeycloakClient) GetDockerClient(ctx context.Context, realm
 		return nil, err
 	}
 
+	if client.Protocol != "docker-v2" {
+		return nil, fmt.Errorf("client %s is not a docker-v2 client (protocol %q)", id, client.Protocol)
+	}
+
 	client.RealmId = realmId
 
 	return &client, nil

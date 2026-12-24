@@ -89,3 +89,36 @@ resource "keycloak_docker_client" "docker_client" {
 }
 `, testAccRealm.Realm, clientId, description)
 }
+
+func TestAccKeycloakDockerClient_rejectsOtherProtocol(t *testing.T) {
+	t.Parallel()
+	clientId := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_openid_client" "openid_client" {
+	client_id   = "%s"
+	realm_id    = data.keycloak_realm.realm.id
+	access_type = "PUBLIC"
+}
+`, testAccRealm.Realm, clientId),
+				Check: func(s *terraform.State) error {
+					rs := s.RootModule().Resources["keycloak_openid_client.openid_client"]
+					if _, err := keycloakClient.GetDockerClient(testCtx, rs.Primary.Attributes["realm_id"], rs.Primary.ID); err == nil {
+						return fmt.Errorf("expected an error for an openid client, got none")
+					}
+
+					return nil
+				},
+			},
+		},
+	})
+}
