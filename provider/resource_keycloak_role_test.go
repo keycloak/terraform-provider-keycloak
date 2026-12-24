@@ -8,7 +8,10 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/keycloak/terraform-provider-keycloak/keycloak"
 )
 
@@ -300,6 +303,84 @@ func TestAccKeycloakRole_basicWithAttributes(t *testing.T) {
 				ImportState:         true,
 				ImportStateVerify:   true,
 				ImportStateIdPrefix: testAccRealm.Realm + "/",
+			},
+		},
+	})
+}
+
+func TestAccKeycloakRole_attributeChangedToEmptyValue(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+	attributeName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRoleDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRole_basicWithAttributes(name, attributeName, "value"),
+				Check:  testAccCheckKeycloakRoleHasAttribute("keycloak_role.role", attributeName, "value"),
+			},
+			{
+				Config: testKeycloakRole_basicWithAttributes(name, attributeName, ""),
+				Check:  testAccCheckKeycloakRoleHasAttribute("keycloak_role.role", attributeName, ""),
+			},
+		},
+	})
+}
+
+// Only the empty value may show up in the plan, not the changed order of the other attribute.
+func TestAccKeycloakRole_attributeChangedToEmptyValueWithOtherOrder(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_role.role"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRoleDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRole_twoAttributes(name, "value", "a##b"),
+				Check:  resource.TestCheckResourceAttr(resourceName, "attributes.single", "value"),
+			},
+			{
+				Config: testKeycloakRole_twoAttributes(name, "", "b##a"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(resourceName, tfjsonpath.New("attributes"), knownvalue.MapExact(map[string]knownvalue.Check{
+							"single": knownvalue.StringExact(""),
+							"multi":  knownvalue.StringExact("a##b"),
+						})),
+					},
+				},
+				Check: resource.TestCheckResourceAttr(resourceName, "attributes.single", ""),
+			},
+		},
+	})
+}
+
+// During the apply, the config also has the values that are ignored. They must not be written to Keycloak.
+func TestAccKeycloakRole_ignoredEmptyAttribute(t *testing.T) {
+	t.Parallel()
+
+	name := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakRoleDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakRole_ignoredAttribute(name, "one", "value"),
+				Check:  testAccCheckKeycloakRoleHasAttribute("keycloak_role.role", "attribute", "value"),
+			},
+			{
+				Config: testKeycloakRole_ignoredAttribute(name, "two", ""),
+				Check:  testAccCheckKeycloakRoleHasAttribute("keycloak_role.role", "attribute", "value"),
 			},
 		},
 	})
@@ -793,6 +874,43 @@ resource "keycloak_role" "role_with_composites" {
 	%s
 }
 	`, testAccRealm.Realm, clientOne, clientTwo, roleOne, roleTwo, roleThree, roleFour, roleWithComposites, tfComposites)
+}
+
+func testKeycloakRole_twoAttributes(role, single, multi string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_role" "role" {
+	name     = "%s"
+	realm_id = data.keycloak_realm.realm.id
+	attributes = {
+		single = "%s"
+		multi  = "%s"
+	}
+}
+	`, testAccRealm.Realm, role, single, multi)
+}
+
+func testKeycloakRole_ignoredAttribute(role, description, attributeValue string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%s"
+}
+
+resource "keycloak_role" "role" {
+	name        = "%s"
+	realm_id    = data.keycloak_realm.realm.id
+	description = "%s"
+	attributes = {
+		attribute = "%s"
+	}
+	lifecycle {
+		ignore_changes = [attributes]
+	}
+}
+	`, testAccRealm.Realm, role, description, attributeValue)
 }
 
 func testKeycloakRole_basicWithAttributes(role, attributeName, attributeValue string) string {

@@ -156,6 +156,27 @@ func TestAccKeycloakOrganization_basicWithAttributes(t *testing.T) {
 	})
 }
 
+func TestAccKeycloakOrganization_attributeChangedToEmptyValue(t *testing.T) {
+	name := acctest.RandomWithPrefix("tf-acc")
+	attributeName := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakOrganizationDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakOrganization_attributes(name, attributeName, "value"),
+				Check:  testAccCheckKeycloakOrganizationHasAttribute("keycloak_organization.organization", attributeName, "value"),
+			},
+			{
+				Config: testKeycloakOrganization_attributes(name, attributeName, ""),
+				Check:  testAccCheckKeycloakOrganizationHasAttribute("keycloak_organization.organization", attributeName, ""),
+			},
+		},
+	})
+}
+
 func TestAccKeycloakOrganization_multiValuedAttributeNoDrift(t *testing.T) {
 	organizationName := acctest.RandomWithPrefix("tf-acc")
 	attributeName := acctest.RandomWithPrefix("tf-acc-tenant-roles")

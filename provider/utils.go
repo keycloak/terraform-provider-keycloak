@@ -156,3 +156,56 @@ func suppressDiffWhenNotInConfig(attrName string) schema.SchemaDiffSuppressFunc 
 func intPointer(i int) *int {
 	return &i
 }
+
+// customizeDiffEmptyAttributes plans the change of an attribute to an empty value, for resources whose attributes are also
+// Computed. The SDK takes such an empty value for one that isn't set, and plans to keep the old value.
+func customizeDiffEmptyAttributes(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	old, new := d.GetChange("attributes")
+	oldAttributes := old.(map[string]interface{})
+	attributes := new.(map[string]interface{})
+	suppressOrder := suppressDiffForMultivalueAttributeOrder()
+	changed := false
+
+	for key, value := range attributes {
+		oldValue, ok := oldAttributes[key]
+		if !ok {
+			continue
+		}
+		if value == "" && oldValue != "" {
+			changed = true
+		} else if suppressOrder("attributes."+key, oldValue.(string), value.(string), nil) {
+			// SetNew doesn't use the DiffSuppressFunc
+			attributes[key] = oldValue
+		}
+	}
+
+	if !changed {
+		return nil
+	}
+	return d.SetNew("attributes", attributes)
+}
+
+// computedAttributesFromData returns the attributes to write to Keycloak, for resources whose attributes are also Computed. It
+// takes empty values from the plan, because the SDK returns the old value for them. The config can't be used for that: during
+// the apply, it also has the values that are ignored with ignore_changes.
+func computedAttributesFromData(data *schema.ResourceData) map[string][]string {
+	attributes := map[string][]string{}
+	for key, value := range data.Get("attributes").(map[string]interface{}) {
+		attributes[key] = strings.Split(value.(string), MULTIVALUE_ATTRIBUTE_SEPARATOR)
+	}
+
+	plan := data.GetRawPlan()
+	if plan.IsNull() {
+		return attributes
+	}
+	planned := plan.GetAttr("attributes")
+	if planned.IsNull() || !planned.IsKnown() {
+		return attributes
+	}
+	for key, value := range planned.AsValueMap() {
+		if value.IsKnown() && !value.IsNull() && value.AsString() == "" {
+			attributes[key] = []string{""}
+		}
+	}
+	return attributes
+}
