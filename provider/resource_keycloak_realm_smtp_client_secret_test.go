@@ -16,7 +16,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	sdkterraform "github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/keycloak/terraform-provider-keycloak/keycloak"
 )
 
@@ -203,6 +206,29 @@ func TestKeycloakRealmSMTPClientSecretWriteOnly(t *testing.T) {
 			PlanOnly:           true,
 			ExpectNonEmptyPlan: false,
 		},
+		{
+			// a secret that is unknown when planning and empty when applying is rejected by validation at apply time
+			Config: `resource "terraform_data" "secret" {
+					input = ""
+				}
+				resource "keycloak_realm" "realm" {
+					realm = "smtp-test"
+					display_name = "updated"
+					smtp_server {
+						host = "smtp.example.com"
+						from = "admin@example.com"
+						token_auth {
+							username                 = "user"
+							url                      = "https://idp.example.com/token"
+							client_id                = "smtp-client"
+							client_secret_wo         = terraform_data.secret.output
+							client_secret_wo_version = "empty"
+							scope                    = "smtp"
+						}
+					}
+				}`,
+			ExpectError: regexp.MustCompile(`client_secret_wo" to not be an empty string`),
+		},
 	}...)
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV5ProviderFactories: factories,
@@ -241,10 +267,50 @@ func TestKeycloakRealmSMTPClientSecretWriteOnly(t *testing.T) {
 		t.Fatalf("expected SMTP destination error, got %v", diags)
 	}
 	mu.Lock()
-	defer mu.Unlock()
-	if writes != before || current.SmtpServer.AuthTokenClientSecret != "secret" {
+	unchanged := writes == before && current.SmtpServer.AuthTokenClientSecret == "secret"
+	mu.Unlock()
+	if !unchanged {
 		t.Error("unsafe apply modified SMTP settings or client secret")
 	}
+
+	// An imported realm holds the masked client secret in state. Switching it to
+	// client_secret_wo must plan the removal of that mask, as the apply removes it.
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV5ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: `resource "keycloak_realm" "realm" {
+					realm = "smtp-test"
+					smtp_server {
+						host = "smtp.example.com"
+						from = "admin@example.com"
+						token_auth {
+							username      = "user"
+							url           = "https://idp.example.com/token"
+							client_id     = "smtp-client"
+							client_secret = "secret"
+							scope         = "smtp"
+						}
+					}
+				}`,
+				ResourceName:       "keycloak_realm.realm",
+				ImportState:        true,
+				ImportStateId:      "smtp-test",
+				ImportStatePersist: true,
+			},
+			{
+				Config: config("imported-secret", "v1", "imported"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue("keycloak_realm.realm",
+							tfjsonpath.New("smtp_server").AtSliceIndex(0).AtMapKey("token_auth").AtSliceIndex(0).AtMapKey("client_secret"),
+							knownvalue.Null()),
+					},
+				},
+				Check: check("imported-secret", "v1"),
+			},
+		},
+	})
 }
 
 func testKeycloakRealmSMTPClientSecretWriteOnlyConfig(clientSecret, version, displayName string) string {

@@ -418,7 +418,12 @@ func resourceKeycloakRealm() *schema.Resource {
 										Sensitive:     true,
 										ConflictsWith: []string{"smtp_server.0.token_auth.0.client_secret_wo", "smtp_server.0.token_auth.0.client_secret_wo_version"},
 										ExactlyOneOf:  []string{"smtp_server.0.token_auth.0.client_secret", "smtp_server.0.token_auth.0.client_secret_wo"},
-										DiffSuppressFunc: func(_, authTokenClientSecret, _ string, _ *schema.ResourceData) bool {
+										DiffSuppressFunc: func(_, authTokenClientSecret, _ string, data *schema.ResourceData) bool {
+											// With the write-only secret, the masked value must leave state, as it does when applied.
+											oldVersion, newVersion := data.GetChange("smtp_server.0.token_auth.0.client_secret_wo_version")
+											if oldVersion != "" || newVersion != "" {
+												return false
+											}
 											return authTokenClientSecret == "**********"
 										},
 									},
