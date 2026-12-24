@@ -177,7 +177,7 @@ jobs:
           ${EXTRA_HTTPS_CERT} \
           ${EXTRA_HTTPS_KEY} \
           ${EXTRA_MTLS_CERTS} \
-          -e KC_FEATURES=preview${EXTRA_FEATURES} \
+          -e KC_FEATURES=preview,docker${EXTRA_FEATURES} \
           -v $PWD/provider/testdata:/opt/keycloak/testdata:z \
           $MOUNT_FEDERATION_EXAMPLE_VOLUME \
           $MOUNT_AUTHZ_POLICY_EXAMPLE_VOLUME \
