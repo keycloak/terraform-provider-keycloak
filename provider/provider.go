@@ -294,6 +294,8 @@ func KeycloakProvider(client *keycloak.KeycloakClient) *schema.Provider {
 	}
 
 	for name, resource := range provider.ResourcesMap {
+		withComputedId(resource)
+
 		if name != "keycloak_realm" {
 			withRealmInternalId(resource, resourceRealmIDFormats[name])
 		}
