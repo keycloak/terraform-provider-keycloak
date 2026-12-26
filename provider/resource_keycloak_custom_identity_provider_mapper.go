@@ -15,8 +15,7 @@ func resourceKeycloakCustomIdentityProviderMapper() *schema.Resource {
 		UpdateContext: resourceKeycloakCustomIdentityProviderMapperUpdate,
 		DeleteContext: resourceKeycloakCustomIdentityProviderMapperDelete,
 		Importer: &schema.ResourceImporter{
-			// we can use the generic identity provider import func here
-			StateContext: resourceKeycloakIdentityProviderMapperImport,
+			StateContext: resourceKeycloakCustomIdentityProviderMapperImport,
 		},
 		Schema: map[string]*schema.Schema{
 			"realm": {
@@ -128,4 +127,42 @@ func resourceKeycloakCustomIdentityProviderMapperDelete(ctx context.Context, dat
 	id := data.Id()
 
 	return diag.FromErr(keycloakClient.DeleteCustomIdentityProviderMapper(ctx, realm, alias, id))
+}
+
+func resourceKeycloakCustomIdentityProviderMapperImport(ctx context.Context, data *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+	keycloakClient := meta.(*keycloak.KeycloakClient)
+
+	imported, err := resourceKeycloakIdentityProviderMapperImport(ctx, data, meta)
+	if err != nil {
+		return nil, err
+	}
+
+	realm := data.Get("realm").(string)
+	alias := data.Get("identity_provider_alias").(string)
+
+	customIdentityProvider, err := keycloakClient.GetCustomIdentityProviderMapper(ctx, realm, alias, data.Id())
+	if keycloak.ErrorIs404(err) {
+		// read runs after the import and tells Terraform that the mapper doesn't exist
+		return imported, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// extra_config holds the whole config of this mapper, and read only keeps the keys that are already in the state.
+	// the state is empty during an import, so all keys have to be added here.
+	extraConfig := map[string]interface{}{}
+	if customIdentityProvider.Config != nil {
+		for k, v := range customIdentityProvider.Config.ExtraConfig {
+			if s, ok := v.(string); ok && s != "" {
+				extraConfig[k] = s
+			}
+		}
+	}
+
+	if err = data.Set("extra_config", extraConfig); err != nil {
+		return nil, err
+	}
+
+	return imported, nil
 }

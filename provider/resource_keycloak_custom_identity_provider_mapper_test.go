@@ -2,6 +2,7 @@ package provider
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
@@ -48,6 +49,57 @@ func TestAccKeycloakCustomIdentityProviderMapper_withExtraConfig(t *testing.T) {
 			{
 				Config: testKeycloakCustomIdentityProviderMapper_withExtraConfig(alias, mapperType, mapperName, userAttribute, claimName, syncMode),
 				Check:  testAccCheckKeycloakCustomIdentityProviderMapperExists("keycloak_custom_identity_provider_mapper.oidc"),
+			},
+		},
+	})
+}
+
+func TestAccKeycloakCustomIdentityProviderMapper_import(t *testing.T) {
+	t.Parallel()
+	mapperName := acctest.RandomWithPrefix("tf-acc")
+	alias := acctest.RandomWithPrefix("tf-acc")
+	mapperType := "oidc-user-attribute-idp-mapper"
+	userAttribute := acctest.RandomWithPrefix("tf-acc")
+	claimName := acctest.RandomWithPrefix("tf-acc")
+	resourceName := "keycloak_custom_identity_provider_mapper.oidc"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakCustomIdentityProviderMapperDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakCustomIdentityProviderMapper_withExtraConfig(alias, mapperType, mapperName, userAttribute, claimName, "FORCE"),
+				Check:  testAccCheckKeycloakCustomIdentityProviderMapperExists(resourceName),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: getKeycloakCustomIdentityProviderMapperImportId(resourceName),
+			},
+		},
+	})
+}
+
+func TestAccKeycloakCustomIdentityProviderMapper_importNotFound(t *testing.T) {
+	t.Parallel()
+	mapperName := acctest.RandomWithPrefix("tf-acc")
+	alias := acctest.RandomWithPrefix("tf-acc")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		PreCheck:                 func() { testAccPreCheck(t) },
+		CheckDestroy:             testAccCheckKeycloakCustomIdentityProviderMapperDestroy(),
+		Steps: []resource.TestStep{
+			{
+				Config: testKeycloakCustomIdentityProviderMapper_basic(alias, "oidc-user-attribute-idp-mapper", mapperName, "attribute", "claim"),
+			},
+			{
+				ResourceName:  "keycloak_custom_identity_provider_mapper.oidc",
+				ImportState:   true,
+				ImportStateId: fmt.Sprintf("%s/%s/%s", testAccRealm.Realm, alias, acctest.RandString(36)),
+				ExpectError:   regexp.MustCompile("Cannot import non-existent remote object"),
 			},
 		},
 	})
@@ -162,6 +214,17 @@ func TestAccKeycloakCustomIdentityProviderMapper_basicUpdateAll(t *testing.T) {
 			},
 		},
 	})
+}
+
+func getKeycloakCustomIdentityProviderMapperImportId(resourceName string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return "", fmt.Errorf("resource not found: %s", resourceName)
+		}
+
+		return fmt.Sprintf("%s/%s/%s", rs.Primary.Attributes["realm"], rs.Primary.Attributes["identity_provider_alias"], rs.Primary.ID), nil
+	}
 }
 
 func testAccCheckKeycloakCustomIdentityProviderMapperExists(resourceName string) resource.TestCheckFunc {
