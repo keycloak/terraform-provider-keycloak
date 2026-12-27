@@ -35,6 +35,60 @@ func TestAccKeycloakDataSourceOrganization_basic(t *testing.T) {
 	})
 }
 
+// Keycloak returns 10 organizations per search by default, sorted by name
+func TestAccKeycloakDataSourceOrganization_manySimilarNames(t *testing.T) {
+	orgName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV5ProviderFactories: testAccProtoV5ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccKeycloakOrganizationSimilarNamesConfig(orgName),
+				Check:  resource.TestCheckResourceAttrPair("data.keycloak_organization.test", "id", "keycloak_organization.test", "id"),
+			},
+		},
+	})
+}
+
+func testAccKeycloakOrganizationSimilarNamesConfig(orgName string) string {
+	return fmt.Sprintf(`
+data "keycloak_realm" "realm" {
+	realm = "%[1]s"
+}
+
+resource "keycloak_organization" "similar" {
+	count   = 10
+	name    = "a${count.index}-%[2]s"
+	alias   = "a${count.index}-%[2]s"
+	realm   = data.keycloak_realm.realm.id
+	enabled = true
+	domain {
+		name = "a${count.index}-%[2]s.com"
+	}
+}
+
+resource "keycloak_organization" "test" {
+	name    = "%[2]s"
+	alias   = "%[2]s"
+	realm   = data.keycloak_realm.realm.id
+	enabled = true
+	domain {
+		name = "%[2]s.com"
+	}
+}
+
+data "keycloak_organization" "test" {
+	realm = data.keycloak_realm.realm.id
+	name  = keycloak_organization.test.name
+
+	depends_on = [
+		keycloak_organization.similar,
+	]
+}
+`, testAccRealm.Realm, orgName)
+}
+
 func testAccKeycloakOrganizationConfig(orgName, domainName string) string {
 	return fmt.Sprintf(`
 data "keycloak_realm" "realm" {

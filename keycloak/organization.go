@@ -49,8 +49,10 @@ func (keycloakClient *KeycloakClient) GetOrganizationByName(ctx context.Context,
 	var organizations []Organization
 	var orgFound *Organization
 
+	// without exact, Keycloak returns the first 10 organizations whose name or domain contains the name
 	params := map[string]string{
 		"search": name,
+		"exact":  "true",
 	}
 
 	err := keycloakClient.get(ctx, fmt.Sprintf("/realms/%s/organizations", realm), &organizations, params)
